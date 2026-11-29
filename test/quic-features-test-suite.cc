@@ -1397,7 +1397,30 @@ FeatFirstFrame(Ptr<const Packet> p, const QuicHeader& h)
     Ptr<Packet> c = p->Copy();
     QuicSubheader sub;
     c->RemoveHeader(sub);
+    if (sub.GetFrameType() == QuicSubheader::IMMEDIATE_ACK && c->GetSize() > 0)
+    {
+        // the frame a PTO probe carries in front of its PING: look at the next one
+        c->RemoveHeader(sub);
+    }
     return sub.GetFrameType();
+}
+
+/**
+ * @param p a packet handed to the Tx trace.
+ * @param h its header.
+ * @return true when the packet starts with an IMMEDIATE_ACK frame.
+ */
+bool
+FeatStartsWithImmediateAck(Ptr<const Packet> p, const QuicHeader& h)
+{
+    if (!h.IsShort() || p->GetSize() == 0)
+    {
+        return false;
+    }
+    Ptr<Packet> c = p->Copy();
+    QuicSubheader sub;
+    c->RemoveHeader(sub);
+    return sub.GetFrameType() == QuicSubheader::IMMEDIATE_ACK;
 }
 
 Ptr<QuicSocketBase>
@@ -1610,6 +1633,10 @@ class FeatPtoRecorder
         {
             return;
         }
+        if (FeatStartsWithImmediateAck(p, h))
+        {
+            ++immediateAcks;
+        }
         if (firstProbe.IsZero() && !firstData.IsZero() &&
             Simulator::Now() > firstData + MilliSeconds(50))
         {
@@ -1637,6 +1664,7 @@ class FeatPtoRecorder
     }
 
     uint32_t pings{0};
+    uint32_t immediateAcks{0}; //!< packets that start with an IMMEDIATE_ACK frame
     Time firstPing;
     Time firstData;
     Time secondData;
@@ -1738,6 +1766,9 @@ class FeatPtoPingTest : public TestCase
         r.Run();
         NS_TEST_ASSERT_MSG_EQ(r.rx[0][1].bytes, 1000u, "delivered");
         NS_TEST_ASSERT_MSG_GT(m_rec.pings, 0u, "the PTO never sent a PING");
+        NS_TEST_ASSERT_MSG_GT(m_rec.immediateAcks,
+                              0u,
+                              "the PTO probe did not ask for an immediate acknowledgment");
         NS_TEST_ASSERT_MSG_GT(m_rec.firstPing,
                               Seconds(0.6),
                               "the PING came before the last packet was sent");

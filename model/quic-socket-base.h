@@ -138,10 +138,6 @@ class QuicSocketState : public TcpSocketState
                           * packet is acknowledged, QUIC exits recovery. */
 
     // Loss Detection constants of interest
-    uint32_t m_kMaxTLPs;     //!< Maximum number of tail loss probes before an RTO fires.
-    uint32_t m_kMaxPtoCount; /**< RFC 9002 §6.2.1: max consecutive PTOs without any new ACK before
-                              *   abandoning the connection. SHOULD = 8 (analogous to TCP
-                              * MaxRetxThreshold). */
     uint32_t m_kReorderingThreshold; /**< Maximum reordering in packet number space before FACK
                                       * style loss detection considers a packet lost. */
     double
@@ -149,8 +145,6 @@ class QuicSocketState : public TcpSocketState
                                      * detection considers a packet lost. In fraction of an RTT. */
     bool m_kUsingTimeLossDetection; /**< Whether time based loss detection is in use. If false, uses
                                      * FACK style loss detection. */
-    Time m_kMinTLPTimeout; //!< Minimum time in the future a tail loss probe alarm may be set for.
-    Time m_kMinRTOTimeout; //!< Minimum time in the future an RTO alarm may be set for.
     Time m_kDelayedAckTimeout; //!< The lenght of the peer's delayed ack timer.
     uint8_t m_alarmType;       //!< The type of the next alarm
     Time m_nextAlarmTrigger;   //<! Time of the next alarm

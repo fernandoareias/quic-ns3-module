@@ -309,17 +309,6 @@ QuicSocketBase::GetTypeId(void)
                           BooleanValue(true),
                           MakeBooleanAccessor(&QuicSocketBase::m_flushOnClose),
                           MakeBooleanChecker())
-            .AddAttribute("kMaxTLPs",
-                          "Maximum number of tail loss probes before an RTO fires",
-                          UintegerValue(2),
-                          MakeUintegerAccessor(&QuicSocketState::m_kMaxTLPs),
-                          MakeUintegerChecker<uint32_t>())
-            .AddAttribute("kMaxPtoCount",
-                          "RFC 9002 §6.2.1: max consecutive PTOs without new ACK before abandoning "
-                          "connection",
-                          UintegerValue(8),
-                          MakeUintegerAccessor(&QuicSocketState::m_kMaxPtoCount),
-                          MakeUintegerChecker<uint32_t>())
             .AddAttribute("kReorderingThreshold",
                           "Packet reordering threshold (RFC 9002 kPacketThreshold): a packet is "
                           "lost once it is this many packet numbers "
@@ -338,16 +327,6 @@ QuicSocketBase::GetTypeId(void)
                           BooleanValue(true),
                           MakeBooleanAccessor(&QuicSocketState::m_kUsingTimeLossDetection),
                           MakeBooleanChecker())
-            .AddAttribute("kMinTLPTimeout",
-                          "Minimum time in the future a tail loss probe alarm may be set for",
-                          TimeValue(MilliSeconds(10)),
-                          MakeTimeAccessor(&QuicSocketState::m_kMinTLPTimeout),
-                          MakeTimeChecker())
-            .AddAttribute("kMinRTOTimeout",
-                          "Minimum time in the future an RTO alarm may be set for",
-                          TimeValue(MilliSeconds(200)),
-                          MakeTimeAccessor(&QuicSocketState::m_kMinRTOTimeout),
-                          MakeTimeChecker())
             .AddAttribute("kDelayedAckTimeout",
                           "The length of the peer's delayed ACK timer",
                           TimeValue(MilliSeconds(25)),
@@ -534,17 +513,6 @@ QuicSocketState::GetTypeId(void)
         TypeId("ns3::QuicSocketState")
             .SetParent<TcpSocketState>()
             .SetGroupName("Internet")
-            .AddAttribute("kMaxTLPs",
-                          "Maximum number of tail loss probes before an RTO fires",
-                          UintegerValue(2),
-                          MakeUintegerAccessor(&QuicSocketState::m_kMaxTLPs),
-                          MakeUintegerChecker<uint32_t>())
-            .AddAttribute("kMaxPtoCount",
-                          "RFC 9002 §6.2.1: max consecutive PTOs without new ACK before abandoning "
-                          "connection",
-                          UintegerValue(8),
-                          MakeUintegerAccessor(&QuicSocketState::m_kMaxPtoCount),
-                          MakeUintegerChecker<uint32_t>())
             .AddAttribute("kReorderingThreshold",
                           "Maximum reordering in packet number space before FACK style loss "
                           "detection considers a packet lost",
@@ -562,16 +530,6 @@ QuicSocketState::GetTypeId(void)
                           BooleanValue(true),
                           MakeBooleanAccessor(&QuicSocketState::m_kUsingTimeLossDetection),
                           MakeBooleanChecker())
-            .AddAttribute("kMinTLPTimeout",
-                          "Minimum time in the future a tail loss probe alarm may be set for",
-                          TimeValue(MilliSeconds(10)),
-                          MakeTimeAccessor(&QuicSocketState::m_kMinTLPTimeout),
-                          MakeTimeChecker())
-            .AddAttribute("kMinRTOTimeout",
-                          "Minimum time in the future an RTO alarm may be set for",
-                          TimeValue(MilliSeconds(200)),
-                          MakeTimeAccessor(&QuicSocketState::m_kMinRTOTimeout),
-                          MakeTimeChecker())
             .AddAttribute("kDelayedAckTimeout",
                           "The lenght of the peer's delayed ack timer",
                           TimeValue(MilliSeconds(25)),
@@ -624,13 +582,9 @@ QuicSocketState::QuicSocketState()
       m_kLossReductionFactor(0.5),
       m_kPersistentCongestionThreshold(3),
       m_endOfRecovery(0),
-      m_kMaxTLPs(2),
-      m_kMaxPtoCount(8),
       m_kReorderingThreshold(3),
       m_kTimeReorderingFraction(9.0 / 8.0),
       m_kUsingTimeLossDetection(true), // RFC 9002 §6.1.2
-      m_kMinTLPTimeout(MilliSeconds(10)),
-      m_kMinRTOTimeout(MilliSeconds(200)),
       m_kDelayedAckTimeout(MilliSeconds(25)),
       m_alarmType(0),
       m_nextAlarmTrigger(Seconds(100)),
@@ -667,13 +621,9 @@ QuicSocketState::QuicSocketState(const QuicSocketState& other)
       m_kPersistentCongestionByPto(other.m_kPersistentCongestionByPto),
       m_ptoCountForLoss(other.m_ptoCountForLoss),
       m_endOfRecovery(other.m_endOfRecovery),
-      m_kMaxTLPs(other.m_kMaxTLPs),
-      m_kMaxPtoCount(other.m_kMaxPtoCount),
       m_kReorderingThreshold(other.m_kReorderingThreshold),
       m_kTimeReorderingFraction(other.m_kTimeReorderingFraction),
       m_kUsingTimeLossDetection(other.m_kUsingTimeLossDetection),
-      m_kMinTLPTimeout(other.m_kMinTLPTimeout),
-      m_kMinRTOTimeout(other.m_kMinRTOTimeout),
       m_kDelayedAckTimeout(other.m_kDelayedAckTimeout),
       m_kDefaultInitialRtt(other.m_kDefaultInitialRtt),
       m_kMaxPacketsReceivedBeforeAckSend(other.m_kMaxPacketsReceivedBeforeAckSend)
@@ -2316,6 +2266,12 @@ QuicSocketBase::ReTxTimeout()
             // RFC 9002 s6.2.4: nothing left to resend, so the probe is a PING: ack-eliciting
             // without data of its own (an empty packet would count as "only an ACK" and the peer
             // would not have to answer)
+            if (m_peerSupportsAckFreq)
+            {
+                // draft-ietf-quic-ack-frequency, Section 5: ask for an acknowledgment at once, so
+                // that the probe is answered without the peer's delayed ACK timer
+                SendControlFrame(QuicSubheader::CreateImmediateAck());
+            }
             SendControlFrame(QuicSubheader::CreatePing());
             SequenceNumber32 next = ++m_tcb->m_nextTxSequence;
             SendDataPacket(next, GetPacketBudget(), m_connected);
