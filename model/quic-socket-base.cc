@@ -3326,7 +3326,16 @@ QuicSocketBase::OnReceivedAckFrame(QuicSubheader& sub)
                 // the ACK
                 BytesInFlight();
             }
-            ops->OnAckReceived(m_tcb, sub, ackedPackets, rs);
+            if (ackedPackets.empty())
+            {
+                // the bytes in flight went down without a newly acknowledged packet (packets
+                // were removed as lost): there is no acknowledgment for the controller to see
+                m_tcb->m_largestAckedPacket = SequenceNumber32(largestAcknowledged);
+            }
+            else
+            {
+                ops->OnAckReceived(m_tcb, sub, ackedPackets, rs);
+            }
             SetLastRtt(m_tcb->m_lastRtt);
         }
         else
