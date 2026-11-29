@@ -5,20 +5,21 @@ An ns-3 contrib module implementing the **QUIC transport protocol**, forked from
 ## Features
 
 - **Streams:** RFC 9000 stream ids, flow control per stream and per connection, `RESET_STREAM`, `STOP_SENDING`, stream credit with `MAX_STREAMS`.
-- **Congestion control:** CUBIC (default, RFC 9438, with pacing), NewReno and BBR.
+- **Congestion control:** CUBIC (default, RFC 9438, with pacing), NewReno, BBR version 1 and BBR version 3.
 - **Loss recovery (RFC 9002):** packet and time thresholds, probe timeout, persistent congestion.
 - **Stream schedulers:** per-stream FIFO (default), round-robin, priority FIFO, EDF and per-frame FIFO, selected with `SchedulingPolicy`.
 - **Connections:** connection ids, client-initiated migration with path validation, stateless reset, path MTU discovery.
-- **ACK frequency:** `ACK_FREQUENCY` and `IMMEDIATE_ACK`.
-- **Traces:** congestion window, RTT, spurious loss, stream reset and packet transmit/receive.
+- **Handshake:** TLS 1.3 messages with their real framing and sizes in CRYPTO frames, Retry, NEW_TOKEN, session tickets, 0-RTT and key update, with the cryptography itself emulated.
+- **Extensions:** DATAGRAM (RFC 9221), the GREASE bit (RFC 9287), QUIC version 2 and compatible version negotiation (RFC 9369, RFC 9368), RESET_STREAM_AT, ACK frequency (`ACK_FREQUENCY` and `IMMEDIATE_ACK`), receive timestamps and ECN.
+- **Observability:** qlog traces (`.sqlog`, draft-ietf-quic-qlog-main-schema-15 and quic-events-14) with `QuicHelper::EnableQlog`, and trace sources for the congestion window, RTT, metrics, lost and acknowledged packets, PTO, key update, ECN counts and packet transmit/receive.
 
 ## RFC compliance
 
 | RFC | Description | Status |
 |-----|-------------|--------|
-| [RFC 9000](https://www.rfc-editor.org/rfc/rfc9000) | QUIC transport | Behaviour and frame layouts follow the RFC; the packet headers only in part, see [Differences from the RFCs](#differences-from-the-rfcs) |
-| [RFC 9002](https://www.rfc-editor.org/rfc/rfc9002) | Loss detection and congestion control | Followed, with one msquic default that can be switched |
-| [RFC 9001](https://www.rfc-editor.org/rfc/rfc9001) | Using TLS to secure QUIC | Not implemented: no TLS, no packet protection, no key update |
+| [RFC 9000](https://www.rfc-editor.org/rfc/rfc9000) | QUIC transport | Wire format, frames, transport parameters and stream rules follow the RFC; see [Differences from the RFCs](#differences-from-the-rfcs) and `doc/CONFORMANCE.md` |
+| [RFC 9002](https://www.rfc-editor.org/rfc/rfc9002) | Loss detection and congestion control | Followed; the msquic persistent congestion rule can be selected |
+| [RFC 9001](https://www.rfc-editor.org/rfc/rfc9001) | Using TLS to secure QUIC | The handshake, the encryption levels, Retry, key update and 0-RTT are emulated with the real messages and sizes; there is no cryptography |
 | [RFC 9438](https://www.rfc-editor.org/rfc/rfc9438) | CUBIC | Default congestion control |
 
 ## Module structure
@@ -31,7 +32,7 @@ contrib/quic/
 ├── examples/    # quic-example, quic-video-streaming, quic-loss-stress
 ├── scripts/     # streaming_experiment.py
 ├── results/     # streaming-loss.csv
-└── test/        # ns-3 suites "quic", "quic-features", "quic-wire" and "quic-frames" (see test/TESTS.md), the packet linter and the behaviour oracle
+└── test/        # eleven ns-3 suites, among them "quic", "quic-features", "quic-wire", "quic-frames", "quic-handshake" and "quic-extensions" (see test/TESTS.md), the packet linter, the qlog validator and the behaviour oracle
 ```
 
 ## Building and running
@@ -114,7 +115,7 @@ The frame layouts are those of RFC 9000, Section 19, and the first byte of the h
 - **Congestion controllers.** `QuicCubic` (RFC 9438, with the choices of msquic noted in the conformance matrix), `QuicCongestionControl` (NewReno), `QuicBbr` (BBR version 1) and `QuicBbrV3` (draft-ietf-ccwg-bbr-07, selected by `QuicL4Protocol::SocketType`). BBR version 3 keeps most of a link under random loss of 1% and a shallow buffer, where CUBIC does not, and lowers the bound on its data in flight when the loss of a probe is above 2%. The `BbrState` trace of the controller gives its state.
 - **Receive timestamps (draft-ietf-quic-receive-ts-04).** `MaxReceiveTimestampsPerAck` and `ReceiveTimestampsExponent` announce the parameters; an endpoint whose peer announced a non-zero maximum puts the arrival times of the packets it acknowledges in its ACK frames (type 0x03178307, or 0x03178308 with ECN counts), the newest first and in the unit 2^exponent microseconds. The times are relative to a basis that is never sent, so the receiving end sees them as differences: the `ReceiveTimestamp` trace gives the packet number and the time. The identifiers are the temporary ones of the draft and live in `model/quic-draft-constants.h`.
 - **Early 1-RTT packets.** A server that is still in its handshake keeps up to 64 of the 1-RTT packets that arrive and processes them when the handshake completes (RFC 9001, Section 5.7), so a lost packet of the client's Finished does not cost the data that follows it.
-- **Persistent congestion** is detected as msquic does (a loss after more than 2 consecutive PTOs). The RFC 9002, Section 7.6 duration test is selected with `PersistentCongestionByPto=false`.
+- **Persistent congestion** uses the RFC 9002, Section 7.6 duration test. `PersistentCongestionByPto=true` selects the msquic rule instead (a loss after more than 2 consecutive PTOs).
 - **ACK frequency** follows the ack-frequency draft as msquic does; it asks the peer for an ACK tolerance of up to 41 packets, beyond the one-ACK-per-two-packets of RFC 9000, Section 13.2.2.
 - **ECN.** Off by default, as in msquic. `ns3::QuicSocketBase::EnableEcn` makes an endpoint mark its datagrams with ECT(0) (an IP TOS tag on each datagram, so one UDP socket can serve connections with and without ECN), count the ECN codepoints it receives, answer with ACK_ECN frames and respond to an increase of the peer's CE count with a congestion event of the controller, once per recovery epoch. The path is validated (RFC 9000, Section 13.4.2): an ACK that acknowledges marked packets without counts, counts that go down or too few of them stop the marking. ECT(1) is counted but never sent, and the IP layer of this ns-3 has no L4S queue to test it with.
 - **Segment size.** `MaxPacketSize` counts the frames of a packet, without the QUIC header and the AEAD tag. The default of 1443 fills a 1500 byte IP MTU exactly (IPv4 20 + UDP 8 + short header 13 + tag 16); the path MTU discovery sizes segments as the IP MTU minus 57. A larger segment makes the IP layer fragment every full datagram. Connection ids longer than 8 bytes make the header longer, and the data of a packet shrinks by the difference so that a packet still fits the MTU.
@@ -127,7 +128,6 @@ The frame layouts are those of RFC 9000, Section 19, and the first byte of the h
 - **Handshake under heavy loss.** The client repeats its Initial with exponential backoff (about 0.1, 1.1, 3.1, 7.1 and 15.1 s after the start) and gives up when the idle timeout (30 s) expires without an answer: the connection fails, the application hears of it through the connect-failed callback, and nothing more is sent (RFC 9000, Section 10.1). With a loss rate `L` in both directions the chance of that is roughly `(1 - (1 - L)^2)^5`: 0.03% with 10% loss, 0.2% with 15%, 0.6% with 20%, 3.5% with 30% (40 seeds of `quic-loss-stress` at 10, 15, 20, 25 and 30% lost 0, 0, 1, 1 and 1 connections, always the seed whose first five Initials were lost). A shorter idle timeout or a slower backoff would change the chance; the module follows RFC 9002, Section 6.2.
 - **Closing.** A connection closed by the application or by the idle timeout stays in the closing state for three PTOs (RFC 9000, Sections 10.1 and 10.2.1), answering the packets of the peer with CONNECTION_CLOSE, as a connection closed by the peer drains for three PTOs.
 - **Keep-alive.** Off by default. `KeepAliveInterval` (a `Time`, 0 disables it) sends a PING after that long without receiving a packet; the answer restarts the idle timers of both ends, so a silent connection does not close at the idle timeout. It has no effect when it is not shorter than the idle timeout, and an unreachable peer is still detected (the PING is lost, the probes follow, and the idle timeout or the disconnect timeout closes the connection).
-- **Traces.** The `RTO` trace source keeps its initial value of 30 s, and `RTT` reports the latest raw sample, set only when an ACK frees stream data.
 - Loopback support requires special handling due to ns-3's UDP socket internals.
 
 ## Original authors
