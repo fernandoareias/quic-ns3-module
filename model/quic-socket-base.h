@@ -23,6 +23,7 @@
 #include "quic-transport-parameters.h"
 
 #include "ns3/event-id.h"
+#include "ns3/ipv4-address.h"
 #include "ns3/node.h"
 #include "ns3/packet.h"
 #include "ns3/ptr.h"
@@ -1707,18 +1708,28 @@ class QuicSocketBase : public QuicSocket
     };
 
     std::vector<EarlyPacket> m_earlyPackets; //!< kept until the handshake completes
-    bool m_halfRttData{true};                //!< attribute HalfRttData
-    bool m_halfRttSend{false};             //!< server: 1-RTT data may go before the client Finished
-    bool m_replayingEarlyPackets{false};   //!< the packets above are being processed
-    bool m_resetStreamAt{false};           //!< attribute ResetStreamAt
-    bool m_peerResetStreamAt{false};       //!< the peer announced reset_stream_at
-    bool m_greaseQuicBit{false};           //!< attribute GreaseQuicBit
-    bool m_peerGreaseQuicBit{false};       //!< the peer announced grease_quic_bit
-    Ptr<UniformRandomVariable> m_greaseRv; //!< makes the Fixed Bit of the packets that are sent
-    uint64_t m_peerMinAckDelayUs{0};       //!< min_ack_delay of the peer, in microseconds
-    uint32_t m_maxReceiveTimestamps{0};    //!< attribute MaxReceiveTimestampsPerAck
-    uint32_t m_receiveTimestampsExponent{0};     //!< attribute ReceiveTimestampsExponent
-    uint64_t m_peerMaxReceiveTimestamps{0};      //!< max_receive_timestamps_per_ack of the peer
+    Ipv4Address m_preferredAddress;          //!< attribute PreferredAddress, server only
+    uint16_t m_preferredPort{0};             //!< attribute PreferredPort, server only
+    bool m_preferredIssued{false};           //!< server: the id of preferred_address was made
+    QuicConnectionId m_preferredCid;         //!< server: the id of preferred_address
+    uint64_t m_preferredTokenHi{0};          //!< its stateless reset token, upper half
+    uint64_t m_preferredTokenLo{0};          //!< its stateless reset token, lower half
+    bool m_preferredPending{false};          //!< client: a preferred address waits to be probed
+    Address m_preferredRemote;               //!< client: the preferred address of the server
+    uint32_t m_preferredPathId{0};           //!< client: the path that probes the address, if any
+    bool m_movedToPreferred{false};      //!< client: the connection moved to the preferred address
+    bool m_halfRttData{true};            //!< attribute HalfRttData
+    bool m_halfRttSend{false};           //!< server: 1-RTT data may go before the client Finished
+    bool m_replayingEarlyPackets{false}; //!< the packets above are being processed
+    bool m_resetStreamAt{false};         //!< attribute ResetStreamAt
+    bool m_peerResetStreamAt{false};     //!< the peer announced reset_stream_at
+    bool m_greaseQuicBit{false};         //!< attribute GreaseQuicBit
+    bool m_peerGreaseQuicBit{false};     //!< the peer announced grease_quic_bit
+    Ptr<UniformRandomVariable> m_greaseRv;   //!< makes the Fixed Bit of the packets that are sent
+    uint64_t m_peerMinAckDelayUs{0};         //!< min_ack_delay of the peer, in microseconds
+    uint32_t m_maxReceiveTimestamps{0};      //!< attribute MaxReceiveTimestampsPerAck
+    uint32_t m_receiveTimestampsExponent{0}; //!< attribute ReceiveTimestampsExponent
+    uint64_t m_peerMaxReceiveTimestamps{0};  //!< max_receive_timestamps_per_ack of the peer
     uint64_t m_peerReceiveTimestampsExponent{0}; //!< receive_timestamps_exponent of the peer
     std::map<uint64_t, Time> m_receiveTimes;     //!< when the latest packets arrived, by number
     uint64_t m_timestampedUpTo{0};               //!< packets up to this number were reported
@@ -1918,6 +1929,10 @@ class QuicSocketBase : public QuicSocket
     QuicConnectionId PathDestCid(QuicPath& path);
     void SendControlFrame(const QuicSubheader& sub);
     void SendPathChallenge(QuicPath& path);
+
+    /** Client: probe the preferred address of the server and move to it once it is validated. */
+    void StartPreferredAddressProbe();
+
     void SendPathResponse(QuicPath& path, uint64_t data);
     void RecvPostProcessing(void);
     void ActivatePath(size_t index);

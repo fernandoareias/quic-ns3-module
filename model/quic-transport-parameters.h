@@ -18,6 +18,7 @@
 #include "ns3/buffer.h"
 #include "ns3/header.h"
 
+#include <algorithm>
 #include <map>
 #include <stdint.h>
 #include <vector>
@@ -250,6 +251,65 @@ class QuicTransportParameters : public Header
         m_available_versions = available;
     }
 
+    /** @return true when the server announced a preferred_address (RFC 9000, Section 18.2). */
+    bool HasPreferredAddress() const
+    {
+        return m_has_preferred_address;
+    }
+
+    /** @return the IPv4 address of preferred_address, as four bytes in network order. */
+    const uint8_t* GetPreferredIpv4() const
+    {
+        return m_preferred_ipv4;
+    }
+
+    /** @return the UDP port of the IPv4 address of preferred_address. */
+    uint16_t GetPreferredPort() const
+    {
+        return m_preferred_port;
+    }
+
+    /** @return the connection id of preferred_address (sequence number 1). */
+    const QuicConnectionId& GetPreferredConnectionId() const
+    {
+        return m_preferred_cid;
+    }
+
+    /** @return the upper 64 bits of the stateless reset token of preferred_address. */
+    uint64_t GetPreferredTokenHi() const
+    {
+        return m_preferred_token_hi;
+    }
+
+    /** @return the lower 64 bits of the stateless reset token of preferred_address. */
+    uint64_t GetPreferredTokenLo() const
+    {
+        return m_preferred_token_lo;
+    }
+
+    /**
+     * Announce a preferred_address with an IPv4 address (the IPv6 fields are sent as zeros).
+     *
+     * @param ipv4 the four bytes of the address in network order.
+     * @param port the UDP port.
+     * @param cid the connection id that goes with the address.
+     * @param tokenHi upper 64 bits of its stateless reset token.
+     * @param tokenLo lower 64 bits of its stateless reset token.
+     */
+    void SetPreferredAddress(const uint8_t ipv4[4],
+                             uint16_t port,
+                             const QuicConnectionId& cid,
+                             uint64_t tokenHi,
+                             uint64_t tokenLo)
+    {
+        m_has_preferred_address = true;
+        std::copy(ipv4, ipv4 + 4, m_preferred_ipv4);
+        m_preferred_port = port;
+        m_preferred_cid = cid;
+        m_preferred_token_hi = tokenHi;
+        m_preferred_token_lo = tokenLo;
+    }
+
     /** @return true when the endpoint sent initial_max_path_id (RFC 10069), which enables
      * multipath. */
     bool HasInitialMaxPathId() const
@@ -390,23 +450,29 @@ class QuicTransportParameters : public Header
     uint64_t m_stateless_reset_token_lo{0};   //!< lower 64 bits of stateless_reset_token
     uint8_t m_ack_delay_exponent{3};          //!< ack_delay_exponent
     uint64_t m_initial_max_stream_id_uni{0};  //!< initial_max_streams_uni
-    uint64_t m_initial_max_stream_data_bidi_remote{0};     //!< initial_max_stream_data_bidi_remote
-    uint64_t m_initial_max_stream_data_uni{0};             //!< initial_max_stream_data_uni
-    uint64_t m_max_receive_timestamps_per_ack{0};          //!< max_receive_timestamps_per_ack
-    uint64_t m_receive_timestamps_exponent{0};             //!< receive_timestamps_exponent
-    bool m_has_version_information{false};                 //!< version_information is present
-    uint32_t m_chosen_version{0};                          //!< its Chosen Version
-    std::vector<uint32_t> m_available_versions;            //!< its Available Versions
-    bool m_has_initial_max_path_id{false};                 //!< initial_max_path_id was sent
-    uint64_t m_initial_max_path_id{0};                     //!< initial_max_path_id
-    uint64_t m_max_datagram_frame_size{0};                 //!< max_datagram_frame_size
-    bool m_grease_quic_bit{false};                         //!< grease_quic_bit is present
-    bool m_reset_stream_at{false};                         //!< reset_stream_at is present
-    uint64_t m_min_ack_delay{0};                           //!< min_ack_delay in microseconds
-    uint64_t m_max_ack_delay{25};                          //!< max_ack_delay in milliseconds
-    uint64_t m_active_connection_id_limit{2};              //!< active_connection_id_limit
-    uint8_t m_disable_active_migration{0};                 //!< disable_active_migration
-    QuicConnectionId m_initial_source_connection_id;       //!< initial_source_connection_id
+    uint64_t m_initial_max_stream_data_bidi_remote{0}; //!< initial_max_stream_data_bidi_remote
+    uint64_t m_initial_max_stream_data_uni{0};         //!< initial_max_stream_data_uni
+    uint64_t m_max_receive_timestamps_per_ack{0};      //!< max_receive_timestamps_per_ack
+    uint64_t m_receive_timestamps_exponent{0};         //!< receive_timestamps_exponent
+    bool m_has_version_information{false};             //!< version_information is present
+    uint32_t m_chosen_version{0};                      //!< its Chosen Version
+    std::vector<uint32_t> m_available_versions;        //!< its Available Versions
+    bool m_has_preferred_address{false};               //!< preferred_address was sent
+    uint8_t m_preferred_ipv4[4]{0, 0, 0, 0};           //!< IPv4 address of preferred_address
+    uint16_t m_preferred_port{0};                      //!< its port
+    QuicConnectionId m_preferred_cid;                  //!< its connection id
+    uint64_t m_preferred_token_hi{0};                  //!< its stateless reset token, upper half
+    uint64_t m_preferred_token_lo{0};                  //!< its stateless reset token, lower half
+    bool m_has_initial_max_path_id{false};             //!< initial_max_path_id was sent
+    uint64_t m_initial_max_path_id{0};                 //!< initial_max_path_id
+    uint64_t m_max_datagram_frame_size{0};             //!< max_datagram_frame_size
+    bool m_grease_quic_bit{false};                     //!< grease_quic_bit is present
+    bool m_reset_stream_at{false};                     //!< reset_stream_at is present
+    uint64_t m_min_ack_delay{0};                       //!< min_ack_delay in microseconds
+    uint64_t m_max_ack_delay{25};                      //!< max_ack_delay in milliseconds
+    uint64_t m_active_connection_id_limit{2};          //!< active_connection_id_limit
+    uint8_t m_disable_active_migration{0};             //!< disable_active_migration
+    QuicConnectionId m_initial_source_connection_id;   //!< initial_source_connection_id
     QuicConnectionId m_original_destination_connection_id; //!< original_destination_connection_id
     QuicConnectionId m_retry_source_connection_id;         //!< retry_source_connection_id
     std::map<uint64_t, std::vector<uint8_t>> m_raw;        //!< parameters that have no accessor

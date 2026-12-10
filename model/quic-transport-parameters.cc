@@ -158,6 +158,8 @@ QuicTransportParameters::ResetToDefaults()
     m_initial_max_stream_data_uni = 0;
     m_min_ack_delay = 0;
     m_max_datagram_frame_size = 0;
+    m_has_preferred_address = false;
+    m_preferred_cid = QuicConnectionId();
     m_has_initial_max_path_id = false;
     m_initial_max_path_id = 0;
     m_max_receive_timestamps_per_ack = 0;
@@ -292,6 +294,27 @@ QuicTransportParameters::EncodeEntries() const
             put(v);
         }
         AppendBytesEntry(out, VERSION_INFORMATION, value);
+    }
+    if (m_has_preferred_address)
+    {
+        // RFC 9000, Section 18.2: IPv4 address and port, IPv6 address and port, the connection id
+        // behind its length, and the stateless reset token
+        std::vector<uint8_t> value(m_preferred_ipv4, m_preferred_ipv4 + 4);
+        value.push_back(m_preferred_port >> 8);
+        value.push_back(m_preferred_port & 0xff);
+        value.insert(value.end(), 18, 0);
+        value.push_back(m_preferred_cid.GetLength());
+        std::vector<uint8_t> cid = cidBytes(m_preferred_cid);
+        value.insert(value.end(), cid.begin(), cid.end());
+        for (uint32_t k = 0; k < 8; ++k)
+        {
+            value.push_back(m_preferred_token_hi >> (56 - 8 * k));
+        }
+        for (uint32_t k = 0; k < 8; ++k)
+        {
+            value.push_back(m_preferred_token_lo >> (56 - 8 * k));
+        }
+        AppendBytesEntry(out, PREFERRED_ADDRESS, value);
     }
     if (m_has_initial_max_path_id)
     {
@@ -513,6 +536,29 @@ QuicTransportParameters::Deserialize(Buffer::Iterator start)
             ok = isNumber;
             m_max_datagram_frame_size = number;
             break;
+        case PREFERRED_ADDRESS: {
+            const size_t fixed = 4 + 2 + 16 + 2 + 1;
+            ok = value.size() >= fixed + 16 && value[fixed - 1] >= 1 &&
+                 value[fixed - 1] <= QuicConnectionId::MAX_LENGTH &&
+                 value.size() == fixed + value[fixed - 1] + 16;
+            if (ok)
+            {
+                m_has_preferred_address = true;
+                std::copy(value.begin(), value.begin() + 4, m_preferred_ipv4);
+                m_preferred_port = (value[4] << 8) | value[5];
+                const uint8_t length = value[fixed - 1];
+                m_preferred_cid = QuicConnectionId(value.data() + fixed, length);
+                m_preferred_token_hi = 0;
+                m_preferred_token_lo = 0;
+                for (uint32_t k = 0; k < 8; ++k)
+                {
+                    m_preferred_token_hi = (m_preferred_token_hi << 8) | value[fixed + length + k];
+                    m_preferred_token_lo =
+                        (m_preferred_token_lo << 8) | value[fixed + length + 8 + k];
+                }
+            }
+            break;
+        }
         case INITIAL_MAX_PATH_ID:
             // RFC 10069, Section 2.1: at most 2^32 - 1
             ok = isNumber && number <= 0xffffffffULL;
@@ -619,6 +665,9 @@ operator==(const QuicTransportParameters& lhs, const QuicTransportParameters& rh
            lhs.m_chosen_version == rhs.m_chosen_version &&
            lhs.m_available_versions == rhs.m_available_versions &&
            lhs.m_max_datagram_frame_size == rhs.m_max_datagram_frame_size &&
+           lhs.m_has_preferred_address == rhs.m_has_preferred_address &&
+           lhs.m_preferred_port == rhs.m_preferred_port &&
+           lhs.m_preferred_cid == rhs.m_preferred_cid &&
            lhs.m_has_initial_max_path_id == rhs.m_has_initial_max_path_id &&
            lhs.m_initial_max_path_id == rhs.m_initial_max_path_id &&
            lhs.m_grease_quic_bit == rhs.m_grease_quic_bit &&

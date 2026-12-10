@@ -1,6 +1,6 @@
 # Test evidence map
 
-Eleven suites, 171 test cases, all passing:
+Eleven suites, 172 test cases, all passing:
 
 ```
 ./ns3 build
@@ -18,7 +18,7 @@ build/utils/ns3-dev-test-runner-default --suite=<name> --verbose
 | `quic-handshake` | 13 | The TLS messages and the CRYPTO stream, the flights of a handshake with coalescing and one packet number space per level, the TLS profiles, the limit of three times, the loss of a flight, ALPN, Retry and NEW_TOKEN, key update, session tickets and 0-RTT, server data at 0.5-RTT |
 | `quic-qlog` | 7 | The qlog writer, the new trace sources, the traces on accepted connections, and that logging does not change the simulation |
 | `quic-ecn` | 2 | ECT(0) marking, the counts, CoDel marking instead of dropping, and the validation of a path that clears the marks |
-| `quic-extensions` | 8 | DATAGRAM, the multipath frames and parameter (wire only), the GREASE bit, RESET_STREAM_AT, versions 1 and 2 with compatible negotiation, receive timestamps and a fuzz test of every parser |
+| `quic-extensions` | 9 | DATAGRAM, the multipath frames and parameter (wire only), preferred_address, the GREASE bit, RESET_STREAM_AT, versions 1 and 2 with compatible negotiation, receive timestamps and a fuzz test of every parser |
 | `quic-bbr3` | 3 | BBR version 3: its states on a clean link, random loss with a shallow buffer against CUBIC and BBR version 1, loss above the threshold |
 
 `test/tools/validate_qlog.py` checks .sqlog files from outside the test runner, with its own tests in

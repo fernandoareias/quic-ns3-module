@@ -156,6 +156,17 @@ QuicSocketBase::GetTypeId(void)
                           BooleanValue(false),
                           MakeBooleanAccessor(&QuicSocketBase::m_resetStreamAt),
                           MakeBooleanChecker())
+            .AddAttribute("PreferredAddress",
+                          "Server: the IPv4 address to announce in preferred_address (RFC 9000, "
+                          "Section 9.6); the unspecified address announces none",
+                          Ipv4AddressValue(Ipv4Address()),
+                          MakeIpv4AddressAccessor(&QuicSocketBase::m_preferredAddress),
+                          MakeIpv4AddressChecker())
+            .AddAttribute("PreferredPort",
+                          "Server: the UDP port of the preferred address",
+                          UintegerValue(0),
+                          MakeUintegerAccessor(&QuicSocketBase::m_preferredPort),
+                          MakeUintegerChecker<uint16_t>())
             .AddAttribute("HalfRttData",
                           "Server: send application data in 1-RTT packets right after its "
                           "handshake flight, before the client Finished arrives (RFC 9001, "
@@ -808,6 +819,8 @@ QuicSocketBase::QuicSocketBase(const QuicSocketBase& sock) // Copy constructor
     m_resetStreamAt = sock.m_resetStreamAt;
     m_greaseQuicBit = sock.m_greaseQuicBit;
     m_halfRttData = sock.m_halfRttData;
+    m_preferredAddress = sock.m_preferredAddress;
+    m_preferredPort = sock.m_preferredPort;
     m_maxDatagramFrameSize = sock.m_maxDatagramFrameSize;
     m_datagramQueueLimit = sock.m_datagramQueueLimit;
     m_datagramRxTrace = sock.m_datagramRxTrace;
@@ -3057,6 +3070,10 @@ QuicSocketBase::OnReceivedFrame(QuicSubheader& sub)
         // confirmed
         DiscardHandshakeLevel(0);
         DiscardHandshakeLevel(1);
+        if (m_preferredPending && !m_peerDisablesMigration)
+        {
+            StartPreferredAddressProbe();
+        }
         break;
 
     case QuicSubheader::PATH_CHALLENGE: {
@@ -3080,6 +3097,15 @@ QuicSocketBase::OnReceivedFrame(QuicSubheader& sub)
                 path.challenge == sub.GetData())
             {
                 SetPathValid(path);
+                if (m_preferredPathId != 0 && path.id == m_preferredPathId && !path.active)
+                {
+                    // RFC 9000, Section 9.6.1: the client moves to the preferred address
+                    const size_t index = &path - &m_paths[0];
+                    m_preferredPathId = 0;
+                    m_movedToPreferred = true;
+                    ActivatePath(index);
+                    m_rxPathIndex = -1; // the paths changed places
+                }
                 break;
             }
         }
@@ -3497,6 +3523,31 @@ QuicSocketBase::OnSendingTransportParameters()
         transportParameters.SetStatelessResetToken(tokenHi, tokenLo);
         // RFC 9000 §18.2: server sets original_destination_connection_id = client's DCID
         transportParameters.SetOriginalDestinationConnectionId(m_originalDcid);
+        if (!m_preferredAddress.IsAny() && m_preferredPort != 0)
+        {
+            // RFC 9000, Section 9.6: the connection id of the preferred address has sequence
+            // number 1 and is not sent in a NEW_CONNECTION_ID frame
+            if (!m_preferredIssued)
+            {
+                m_preferredIssued = true;
+                QuicCidEntry cid;
+                cid.sequence = m_nextSrcCidSequence++;
+                cid.id = m_quicl4->AllocateConnectionId();
+                m_quicl4->GenerateStatelessResetToken(cid.id, cid.tokenHi, cid.tokenLo);
+                m_srcCids.push_back(cid);
+                m_quicl4->RegisterConnectionId(cid.id, this);
+                m_preferredCid = cid.id;
+                m_preferredTokenHi = cid.tokenHi;
+                m_preferredTokenLo = cid.tokenLo;
+            }
+            uint8_t ipv4[4];
+            m_preferredAddress.Serialize(ipv4);
+            transportParameters.SetPreferredAddress(ipv4,
+                                                    m_preferredPort,
+                                                    m_preferredCid,
+                                                    m_preferredTokenHi,
+                                                    m_preferredTokenLo);
+        }
     }
     if (m_socketState == CONNECTING_SVR && !m_retrySourceCid.IsEmpty())
     {
@@ -3529,6 +3580,13 @@ QuicSocketBase::OnReceivedTransportParameters(QuicTransportParameters transportP
     {
         QlogStart();
         m_qlog->ParametersSet("remote", transportParameters);
+    }
+
+    if (m_isServerSide && transportParameters.HasPreferredAddress())
+    {
+        AbortConnection(QuicSubheader::TransportErrorCodes_t::TRANSPORT_PARAMETER_ERROR,
+                        "A client must not send preferred_address");
+        return;
     }
 
     // RFC 9000 §18.2: a client MUST NOT include a stateless reset token, nor the connection ids
@@ -3698,6 +3756,21 @@ QuicSocketBase::OnReceivedTransportParameters(QuicTransportParameters transportP
     m_peerActiveCidLimit =
         (uint8_t)std::min<uint64_t>(transportParameters.GetActiveConnectionIdLimit(), 255);
     m_peerDisablesMigration = transportParameters.GetDisableActiveMigration() != 0;
+    if (transportParameters.HasPreferredAddress() && !m_isServerSide)
+    {
+        QuicCidEntry cid;
+        cid.sequence = 1;
+        cid.id = transportParameters.GetPreferredConnectionId();
+        cid.tokenHi = transportParameters.GetPreferredTokenHi();
+        cid.tokenLo = transportParameters.GetPreferredTokenLo();
+        m_dstCids.push_back(cid);
+        Ipv4Address address = Ipv4Address::Deserialize(transportParameters.GetPreferredIpv4());
+        if (!address.IsAny() && transportParameters.GetPreferredPort() != 0)
+        {
+            m_preferredRemote = InetSocketAddress(address, transportParameters.GetPreferredPort());
+            m_preferredPending = true;
+        }
+    }
 
     NS_LOG_DEBUG("After applying received transport parameters "
                  << " m_initial_max_stream_data " << m_initial_max_stream_data << " m_max_data "
@@ -5110,6 +5183,32 @@ QuicSocketBase::SendPathChallenge(QuicPath& path)
 }
 
 void
+QuicSocketBase::StartPreferredAddressProbe()
+{
+    m_preferredPending = false;
+    if (m_paths.empty() || m_paths.size() >= kMaxPaths)
+    {
+        return;
+    }
+    QuicPath path;
+    path.id = m_nextPathId++;
+    path.remote = m_preferredRemote;
+    path.udp = m_paths.front().udp;
+    path.destCidSequence = 1;
+    path.allowance = UINT64_MAX;
+    path.sendChallenge = true;
+    path.validationStart = Simulator::Now();
+    Ptr<UniformRandomVariable> rng = CreateObject<UniformRandomVariable>();
+    path.challenge =
+        ((uint64_t)rng->GetInteger(0, 0xffffffffu) << 32) | rng->GetInteger(0, 0xffffffffu);
+    m_preferredPathId = path.id;
+    m_paths.insert(m_paths.begin() + 1, path);
+    NS_LOG_INFO("Probing the preferred address of the server");
+    SendPathChallenge(m_paths[1]);
+    ArmPathTimer();
+}
+
+void
 QuicSocketBase::SendPathResponse(QuicPath& path, uint64_t data)
 {
     if (path.udp == nullptr)
@@ -5333,7 +5432,9 @@ QuicSocketBase::RecvPostProcessing(void)
     }
 
     // non-probing frames on a new path: the peer moved
-    if (m_rxNonProbing && m_latestRecvPn == m_receivedPacketNumbers.Largest() && !path.active)
+    // (a client that moved to the preferred address does not follow the old address of the server)
+    if (m_rxNonProbing && m_latestRecvPn == m_receivedPacketNumbers.Largest() && !path.active &&
+        !m_movedToPreferred)
     {
         ActivatePath(index);
     }

@@ -36,7 +36,7 @@ packet linter (`test/tools/quic_pcap_lint.py`) or a case of `quic-wire` and `qui
 | 7.4 | Transport parameters; remembering them for 0-RTT | done | | quic-wire: RFC 9001 appendix A.2, defaults, invalid values; the client remembers them for 0-RTT |
 | 8.1 | Address validation: Retry, NEW_TOKEN, 3x amplification limit | done | | `RetryEnabled` makes a server answer the first Initial with a Retry; NEW_TOKEN after the handshake lets the next connection skip it; the 3x limit counts datagram bytes (quic-handshake); tokens are random bytes the server remembers, not encrypted ones |
 | 8.2 | Path validation | done | | quic: migration cases |
-| 9 | Connection migration | partial | F11 | Client-initiated only, with path validation; no `preferred_address`, no multipath |
+| 9 | Connection migration | partial | F11 | Client-initiated, with path validation, and to the `preferred_address` of the server (`quic-extensions`); no multipath |
 | 10.1 | Idle timeout | done | | quic: idle timeout cases |
 | 10.2 | Closing and draining | done | | |
 | 10.3 | Stateless reset | done | | quic: stateless reset |

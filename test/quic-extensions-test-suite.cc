@@ -265,7 +265,109 @@ class MultipathWireTest : public TestCase
         QuicTransportParameters tooBig;
         tooBig.Deserialize(big.Begin());
         NS_TEST_EXPECT_MSG_EQ(tooBig.IsValid(), false, "above 2^32 - 1");
+
+        // preferred_address (0x0d): IPv4, port, IPv6 (zeros), id behind its length, token
+        QuicTransportParameters pa =
+            QuicTransportParameters::CreateTransportParameters(1, 1, 1, 1, 1472, 3, 1);
+        const uint8_t ipv4[4] = {10, 7, 2, 1};
+        pa.SetPreferredAddress(ipv4, 4433, cid, 0x0102030405060708ULL, 0x1112131415161718ULL);
+        Buffer paBuffer;
+        paBuffer.AddAtStart(pa.GetSerializedSize());
+        pa.Serialize(paBuffer.Begin());
+        std::vector<uint8_t> paRaw(paBuffer.GetSize());
+        paBuffer.CopyData(paRaw.data(), paRaw.size());
+        const std::vector<uint8_t> head{0x0d, 0x31, 10, 7, 2, 1, 0x11, 0x51};
+        NS_TEST_EXPECT_MSG_EQ(std::search(paRaw.begin(), paRaw.end(), head.begin(), head.end()) !=
+                                  paRaw.end(),
+                              true,
+                              "0x0d, 49 bytes, the address and the port");
+        QuicTransportParameters paRead;
+        paRead.Deserialize(paBuffer.Begin());
+        NS_TEST_EXPECT_MSG_EQ(paRead.IsValid(), true, "valid");
+        NS_TEST_EXPECT_MSG_EQ(paRead.HasPreferredAddress(), true, "present");
+        NS_TEST_EXPECT_MSG_EQ(paRead.GetPreferredPort(), 4433, "port");
+        NS_TEST_EXPECT_MSG_EQ((paRead.GetPreferredConnectionId() == cid), true, "id");
+        NS_TEST_EXPECT_MSG_EQ(paRead.GetPreferredTokenLo(), 0x1112131415161718ULL, "token");
+        NS_TEST_EXPECT_MSG_EQ((paRead == pa), true, "equal");
     }
+};
+
+/**
+ * RFC 9000, Section 9.6: a server announces a preferred address in its transport parameters; the
+ * client probes it once the handshake is confirmed and moves the connection there after the
+ * path is validated. The server has two links to the client and announces the address of the
+ * second one.
+ */
+class PreferredAddressTest : public TestCase
+{
+  public:
+    PreferredAddressTest()
+        : TestCase("preferred_address: the client moves to the second address of the server")
+    {
+    }
+
+  private:
+    void Accepted(Ptr<Socket> socket, const Address&)
+    {
+        socket->SetRecvCallback(MakeCallback(&PreferredAddressTest::ServerRead, this));
+    }
+
+    void ServerRead(Ptr<Socket> socket)
+    {
+        Ptr<Packet> packet;
+        while ((packet = socket->Recv()) && packet->GetSize() > 0)
+        {
+            m_serverBytes += packet->GetSize();
+        }
+    }
+
+    void DoRun() override
+    {
+        Config::SetDefault("ns3::QuicSocketBase::MaxStreamIdBidi", UintegerValue(4));
+        NodeContainer nodes;
+        nodes.Create(2);
+        PointToPointHelper link;
+        link.SetDeviceAttribute("DataRate", StringValue("10Mbps"));
+        link.SetChannelAttribute("Delay", StringValue("10ms"));
+        NetDeviceContainer first = link.Install(nodes);
+        NetDeviceContainer second = link.Install(nodes);
+        InternetStackHelper internet;
+        internet.Install(nodes);
+        QuicHelper quic;
+        quic.InstallQuic(nodes);
+        Ipv4AddressHelper address;
+        address.SetBase("10.7.1.0", "255.255.255.0");
+        Ipv4InterfaceContainer firstIf = address.Assign(first);
+        address.SetBase("10.7.2.0", "255.255.255.0");
+        Ipv4InterfaceContainer secondIf = address.Assign(second);
+
+        TypeId factory = QuicSocketFactory::GetTypeId();
+        Ptr<Socket> listener = Socket::CreateSocket(nodes.Get(0), factory);
+        listener->SetAttribute("PreferredAddress", Ipv4AddressValue(secondIf.GetAddress(0)));
+        listener->SetAttribute("PreferredPort", UintegerValue(4433));
+        listener->Bind(InetSocketAddress(Ipv4Address::GetAny(), 4433));
+        listener->Listen();
+        listener->SetAcceptCallback(MakeNullCallback<bool, Ptr<Socket>, const Address&>(),
+                                    MakeCallback(&PreferredAddressTest::Accepted, this));
+        Ptr<Socket> socket = Socket::CreateSocket(nodes.Get(1), factory);
+        Ptr<QuicSocketBase> client = DynamicCast<QuicSocketBase>(socket);
+        Simulator::Schedule(Seconds(0.1), [socket, firstIf]() {
+            socket->Connect(InetSocketAddress(firstIf.GetAddress(0), 4433));
+        });
+        Simulator::Schedule(Seconds(1.5), [socket]() { socket->Send(Create<Packet>(200000)); });
+        Simulator::Stop(Seconds(6));
+        Simulator::Run();
+        const Address active = client->GetActiveRemote();
+        const Ipv4Address preferred = secondIf.GetAddress(0);
+        Simulator::Destroy();
+        NS_TEST_ASSERT_MSG_EQ(InetSocketAddress::IsMatchingType(active), true, "an address");
+        NS_TEST_EXPECT_MSG_EQ(InetSocketAddress::ConvertFrom(active).GetIpv4(),
+                              preferred,
+                              "the client moved to the preferred address");
+        NS_TEST_EXPECT_MSG_EQ(m_serverBytes, 200000, "everything arrived");
+    }
+
+    uint64_t m_serverBytes{0}; //!< bytes the server application read
 };
 
 /**
@@ -1201,6 +1303,7 @@ class QuicExtensionsTestSuite : public TestSuite
     {
         AddTestCase(new ExtensionWireTest, TestCase::Duration::QUICK);
         AddTestCase(new MultipathWireTest, TestCase::Duration::QUICK);
+        AddTestCase(new PreferredAddressTest, TestCase::Duration::QUICK);
         AddTestCase(new DatagramTest, TestCase::Duration::QUICK);
         AddTestCase(new GreaseTest, TestCase::Duration::QUICK);
         AddTestCase(new ResetStreamAtTest, TestCase::Duration::QUICK);
