@@ -54,7 +54,7 @@ packet linter (`test/tools/quic_pcap_lint.py`) or a case of `quic-wire` and `qui
 | 17.2.5 | Retry | done | | Sent and handled (quic-handshake); the integrity tag is the 16 zero bytes of the other tags |
 | 17.3 | Short header packets | done | | quic-wire: header forms |
 | 17.4 | Spin bit | done | | quic: spin bit; the `SpinBit` attribute turns it off (random values), the one-in-16 policy is left to the application |
-| 18.2 | Transport parameters | partial | F11 | All but preferred_address; carried in the quic_transport_parameters extension of the ClientHello and EncryptedExtensions |
+| 18.2 | Transport parameters | done | | All of them, with preferred_address (IPv4) and initial_max_path_id; carried in the quic_transport_parameters extension of the ClientHello and EncryptedExtensions |
 | 19.1 to 19.2 | PADDING, PING | done | | quic-frames |
 | 19.3 | ACK | done | | quic-frames: bytes, invalid ranges |
 | 19.3.2 | ACK with ECN counts | done | | Sent when an endpoint has seen ECN codepoints and handled on receipt (quic-ecn, quic-frames) |
