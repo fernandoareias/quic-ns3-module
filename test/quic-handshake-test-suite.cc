@@ -425,6 +425,10 @@ class HsRig
     Ptr<QuicSocketBase> client;       //!< the client socket
     Ptr<QuicSocketBase> server;       //!< the socket of the accepted connection
     uint64_t serverRxBytes{0};        //!< bytes the server application read
+    uint64_t serverReplies{0};        //!< bytes the server writes when it first reads data
+    bool halfRtt{true};               //!< HalfRttData of the server
+    uint64_t replyToSecond{0};        //!< bytes the server answers to the second client
+    uint64_t secondRxBytes{0};        //!< bytes the second client read
 
     /** Run the scenario. */
     void Run()
@@ -465,6 +469,7 @@ class HsRig
         listener->SetAttribute("CertificateChainLength", UintegerValue(chainLength));
         listener->SetAttribute("Alpn", StringValue(serverAlpn));
         listener->SetAttribute("KeyUpdatePackets", UintegerValue(keyUpdatePackets));
+        listener->SetAttribute("HalfRttData", BooleanValue(halfRtt));
         listener->Bind(InetSocketAddress(Ipv4Address::GetAny(), 4433));
         listener->Listen();
         listener->SetAcceptCallback(MakeNullCallback<bool, Ptr<Socket>, const Address&>(),
@@ -500,6 +505,7 @@ class HsRig
                 second->SetConnectCallback(MakeCallback(&HsRig::OnSecondConnected, this),
                                            MakeNullCallback<void, Ptr<Socket>>());
                 m_second = second;
+                second->SetRecvCallback(MakeCallback(&HsRig::SecondRead, this));
                 second->Connect(InetSocketAddress(interfaces.GetAddress(0), 4433));
                 if (secondSends > 0)
                 {
@@ -555,6 +561,10 @@ class HsRig
     {
         server = DynamicCast<QuicSocketBase>(socket);
         socket->SetRecvCallback(MakeCallback(&HsRig::ServerRead, this));
+        if (replyToSecond > 0)
+        {
+            serverReplies = replyToSecond;
+        }
     }
 
     void ServerRead(Ptr<Socket> socket)
@@ -563,6 +573,12 @@ class HsRig
         while ((packet = socket->Recv()) && packet->GetSize() > 0)
         {
             serverRxBytes += packet->GetSize();
+        }
+        if (serverReplies > 0 && serverRxBytes > 0)
+        {
+            const uint64_t n = serverReplies;
+            serverReplies = 0;
+            socket->Send(Create<Packet>(n));
         }
     }
 
@@ -604,6 +620,15 @@ class HsRig
     void OnSecondRx(Ptr<const Packet> p, const QuicHeader& h, Ptr<const QuicSocketBase>)
     {
         secondRx.push_back(Describe(p, h));
+    }
+
+    void SecondRead(Ptr<Socket> socket)
+    {
+        Ptr<Packet> packet;
+        while ((packet = socket->Recv()) && packet->GetSize() > 0)
+        {
+            secondRxBytes += packet->GetSize();
+        }
     }
 
     void OnSecondConnected(Ptr<Socket>)
@@ -995,6 +1020,60 @@ class HandshakeTicketTest : public TestCase
 };
 
 /**
+ * RFC 9001, Section 5.7: a server answers the 0-RTT data of a client in 1-RTT packets right after
+ * its handshake flight, so that the answer arrives one round trip after the Initial packet, not
+ * one and a half.
+ */
+class HandshakeHalfRttTest : public TestCase
+{
+  public:
+    HandshakeHalfRttTest()
+        : TestCase("server data before the client Finished (0.5-RTT)")
+    {
+    }
+
+  private:
+    /**
+     * @param halfRtt HalfRttData of the server.
+     * @param answer when the second client first received a 1-RTT packet with data.
+     */
+    void FirstAnswer(bool halfRtt, Time& answer)
+    {
+        HsRig rig;
+        rig.zeroRtt = true;
+        rig.halfRtt = halfRtt;
+        rig.secondConnectAt = Seconds(2);
+        rig.secondSends = 3000;
+        rig.serverReplies = 0;
+        rig.stopAt = Seconds(6);
+        rig.replyToSecond = 2000;
+        rig.Run();
+        NS_TEST_ASSERT_MSG_EQ(rig.secondConnected, true, "the second connection");
+        NS_TEST_EXPECT_MSG_EQ(rig.serverRxBytes, 3000, "the 0-RTT data arrived");
+        NS_TEST_EXPECT_MSG_EQ(rig.secondRxBytes, 2000, "the answer arrived");
+        answer = Seconds(100);
+        for (const auto& p : rig.secondRx)
+        {
+            if (p.type == "1rtt" && !p.ackOnly && p.time > Seconds(2))
+            {
+                answer = p.time - Seconds(2);
+                return;
+            }
+        }
+    }
+
+    void DoRun() override
+    {
+        Time early;
+        Time late;
+        FirstAnswer(true, early);
+        FirstAnswer(false, late);
+        NS_TEST_EXPECT_MSG_LT(early, MilliSeconds(25), "about one round trip of 20 ms");
+        NS_TEST_EXPECT_MSG_GT(late, early + MilliSeconds(8), "later without it");
+    }
+};
+
+/**
  * Endpoints that share no application protocol fail with the TLS alert no_application_protocol
  * (RFC 9001, Section 8.1).
  */
@@ -1052,6 +1131,7 @@ class QuicHandshakeTestSuite : public TestSuite
         AddTestCase(new HandshakeRetryTest, TestCase::Duration::QUICK);
         AddTestCase(new HandshakeKeyUpdateTest, TestCase::Duration::QUICK);
         AddTestCase(new HandshakeTicketTest, TestCase::Duration::QUICK);
+        AddTestCase(new HandshakeHalfRttTest, TestCase::Duration::QUICK);
     }
 };
 

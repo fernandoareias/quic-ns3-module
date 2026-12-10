@@ -156,6 +156,13 @@ QuicSocketBase::GetTypeId(void)
                           BooleanValue(false),
                           MakeBooleanAccessor(&QuicSocketBase::m_resetStreamAt),
                           MakeBooleanChecker())
+            .AddAttribute("HalfRttData",
+                          "Server: send application data in 1-RTT packets right after its "
+                          "handshake flight, before the client Finished arrives (RFC 9001, "
+                          "Section 5.7)",
+                          BooleanValue(true),
+                          MakeBooleanAccessor(&QuicSocketBase::m_halfRttData),
+                          MakeBooleanChecker())
             .AddAttribute("GreaseQuicBit",
                           "Announce grease_quic_bit (RFC 9287): accept packets with a Fixed Bit of "
                           "0 and, when the peer announces it too, send some",
@@ -800,6 +807,7 @@ QuicSocketBase::QuicSocketBase(const QuicSocketBase& sock) // Copy constructor
     m_receiveTimestampTrace = sock.m_receiveTimestampTrace;
     m_resetStreamAt = sock.m_resetStreamAt;
     m_greaseQuicBit = sock.m_greaseQuicBit;
+    m_halfRttData = sock.m_halfRttData;
     m_maxDatagramFrameSize = sock.m_maxDatagramFrameSize;
     m_datagramQueueLimit = sock.m_datagramQueueLimit;
     m_datagramRxTrace = sock.m_datagramRxTrace;
@@ -1173,7 +1181,7 @@ QuicSocketBase::SendOnStream(Ptr<Packet> p, uint64_t streamId)
 {
     // Like msquic, streams are opened and used once the connection is established: writes made
     // while the handshake is running wait for it
-    if (m_socketState == CONNECTING_CLT || m_socketState == CONNECTING_SVR ||
+    if (m_socketState == CONNECTING_CLT || (m_socketState == CONNECTING_SVR && !m_halfRttSend) ||
         (m_isServerSide && m_socketState == LISTENING))
     {
         // the writes that wait are bounded by the send buffer, like any other write
@@ -1353,7 +1361,7 @@ QuicSocketBase::SendPendingData(bool withAck)
         }
 
         // check the state of the socket!
-        if (m_socketState == CONNECTING_CLT || m_socketState == CONNECTING_SVR)
+        if (m_socketState == CONNECTING_CLT || (m_socketState == CONNECTING_SVR && !m_halfRttSend))
         {
             NS_LOG_INFO("CONNECTING_CLT and CONNECTING_SVR state; no data to transmit");
             break;
@@ -1386,6 +1394,22 @@ QuicSocketBase::SendPendingData(bool withAck)
                 break;
             }
             s = (uint32_t)std::min<uint64_t>(s, room);
+        }
+
+        // RFC 9000, Section 8.1: a server that has not validated the address of the client sends at
+        // most three times what it received; the packet is cut down to what is left, and nothing
+        // is taken from the buffer for a packet that could not leave
+        if (m_socketState == CONNECTING_SVR && !m_peerAddressValidated &&
+            m_bytesReceivedPreValidation > 0)
+        {
+            const uint64_t limit = 3 * m_bytesReceivedPreValidation;
+            const uint64_t overhead = 64;
+            if (m_bytesSentPreValidation + overhead + kMinSendAllowance > limit)
+            {
+                NS_LOG_INFO("Blocked by the amplification limit of the server");
+                break;
+            }
+            s = (uint32_t)std::min<uint64_t>(s, limit - m_bytesSentPreValidation - overhead);
         }
 
         SequenceNumber32 next = ++m_tcb->m_nextTxSequence;
@@ -1721,7 +1745,15 @@ QuicSocketBase::SendDataPacket(SequenceNumber32 packetNumber, uint32_t maxSize, 
 
     QuicHeader head;
 
-    if (m_socketState == CONNECTING_SVR)
+    if (m_socketState == CONNECTING_SVR && m_halfRttSend)
+    {
+        head = QuicHeader::CreateShort(GetDestCid(),
+                                       packetNumber,
+                                       m_keyPhase,
+                                       SpinBitValue(),
+                                       LargestAckedPacket());
+    }
+    else if (m_socketState == CONNECTING_SVR)
     {
         m_connected = true;
         head = QuicHeader::CreateHandshake(GetDestCid(), m_connectionId, m_vers, packetNumber);
@@ -3818,8 +3850,8 @@ QuicSocketBase::ReceivedData(Ptr<Packet> p, const QuicHeader& receivedHeader, Ad
 
     // RFC 9001, Section 5.7: a server may keep the 1-RTT packets that arrive before it has
     // finished the handshake, as they are likely to be of the client that has finished it
-    if (!m_replayingEarlyPackets && m_isServerSide && m_socketState == CONNECTING_SVR &&
-        quicHeader.IsShort())
+    if (!m_replayingEarlyPackets &&
+        m_socketState == (m_isServerSide ? CONNECTING_SVR : CONNECTING_CLT) && quicHeader.IsShort())
     {
         if (m_earlyPackets.size() < 64)
         {
@@ -4641,7 +4673,8 @@ void
 QuicSocketBase::UpdatePeerAckTolerance(uint8_t tolerance)
 {
     // msquic QuicConnUpdatePeerPacketTolerance
-    if (!m_peerSupportsAckFreq || m_peerAckTolerance == tolerance || m_socketState != OPEN)
+    if (!m_peerSupportsAckFreq || m_peerAckTolerance == tolerance ||
+        (m_socketState != OPEN && !HalfRttSendAllowed()))
     {
         return;
     }

@@ -1696,6 +1696,8 @@ class FeatInitialPtoTest : public TestCase
         r.serverCloses = false;
         r.stopAt = Seconds(4);
         r.onAccept = [this](Ptr<Socket> s) {
+            // the PTO is measured from data sent after the handshake, not at 0.5-RTT
+            FeatQuic(s)->SetAttribute("HalfRttData", BooleanValue(false));
             FeatQuic(s)->TraceConnectWithoutContext(
                 "Tx",
                 MakeCallback(&FeatPtoRecorder::OnServerTx, &m_rec));

@@ -44,7 +44,8 @@ constexpr uint32_t HANDSHAKE_DATAGRAM = 1200;
 /** Largest number of bytes of CRYPTO data kept for a level (RFC 9000, Section 7.5). */
 constexpr uint64_t CRYPTO_BUFFER_LIMIT = 32768;
 
-/** Packets of a level that are declared lost by a later acknowledged one (RFC 9002, Section 6.1.1). */
+/** Packets of a level that are declared lost by a later acknowledged one (RFC 9002, Section 6.1.1).
+ */
 constexpr uint64_t HANDSHAKE_PACKET_THRESHOLD = 3;
 
 /** TLS alert no_application_protocol as a QUIC error code (RFC 9001, Section 4.8). */
@@ -116,8 +117,8 @@ QuicSocketBase::StartClientHandshake()
     if (!m_retryReceived && InetSocketAddress::IsMatchingType(m_connectAddress))
     {
         // a token of an earlier connection (NEW_TOKEN) lets the server skip its Retry
-        m_initialToken =
-            m_quicl4->GetRememberedToken(InetSocketAddress::ConvertFrom(m_connectAddress).GetIpv4());
+        m_initialToken = m_quicl4->GetRememberedToken(
+            InetSocketAddress::ConvertFrom(m_connectAddress).GetIpv4());
     }
     m_resumptionTicket = 0;
     if (InetSocketAddress::IsMatchingType(m_connectAddress))
@@ -138,8 +139,7 @@ QuicSocketBase::HandleRetry(const QuicHeader& header)
     // RFC 9000, Section 17.2.5.2: only one Retry is accepted, none after a packet of the server
     // was processed, and one that has the id the client addressed is not valid
     if (m_retryReceived || m_tlsHelloDone || header.GetToken().empty() ||
-        header.GetSourceConnectionId().IsEmpty() ||
-        header.GetSourceConnectionId() == m_initialDcid)
+        header.GetSourceConnectionId().IsEmpty() || header.GetSourceConnectionId() == m_initialDcid)
     {
         NotifyPacketDropped(&header, header.GetSerializedSize(), "invalid", "Retry not valid");
         return;
@@ -209,9 +209,10 @@ QuicSocketBase::FlushHandshake()
         const bool limited = m_isServerSide && !m_peerAddressValidated;
         if (limited)
         {
-            const uint64_t allowed = 3 * m_bytesReceivedPreValidation > m_bytesSentPreValidation
-                                         ? 3 * m_bytesReceivedPreValidation - m_bytesSentPreValidation
-                                         : 0;
+            const uint64_t allowed =
+                3 * m_bytesReceivedPreValidation > m_bytesSentPreValidation
+                    ? 3 * m_bytesReceivedPreValidation - m_bytesSentPreValidation
+                    : 0;
             limit = std::min<uint64_t>(limit, allowed);
         }
 
@@ -236,17 +237,16 @@ QuicSocketBase::FlushHandshake()
                 continue;
             }
             QuicHeader head =
-                level == 0
-                    ? QuicHeader::CreateInitial(GetDestCid(),
-                                                m_connectionId,
-                                                m_vers,
-                                                QuicPacketNumber(space.nextPn),
-                                                m_isServerSide ? std::vector<uint8_t>()
-                                                               : m_initialToken)
-                    : QuicHeader::CreateHandshake(GetDestCid(),
-                                                  m_connectionId,
-                                                  m_vers,
-                                                  QuicPacketNumber(space.nextPn));
+                level == 0 ? QuicHeader::CreateInitial(GetDestCid(),
+                                                       m_connectionId,
+                                                       m_vers,
+                                                       QuicPacketNumber(space.nextPn),
+                                                       m_isServerSide ? std::vector<uint8_t>()
+                                                                      : m_initialToken)
+                           : QuicHeader::CreateHandshake(GetDestCid(),
+                                                         m_connectionId,
+                                                         m_vers,
+                                                         QuicPacketNumber(space.nextPn));
             head.SetPayloadSize(HANDSHAKE_DATAGRAM);
             const uint32_t overhead = head.GetSerializedSize() + QUIC_AEAD_TAG_SIZE;
             if (limit < used + overhead + 24)
@@ -337,8 +337,8 @@ QuicSocketBase::FlushHandshake()
         if (ackEliciting)
         {
             m_lastPacketSent = Simulator::Now();
-            // RFC 9000, Section 10.1: the idle timer restarts when the first ack-eliciting packet is
-            // sent after a packet was received, not when a packet is sent again
+            // RFC 9000, Section 10.1: the idle timer restarts when the first ack-eliciting packet
+            // is sent after a packet was received, not when a packet is sent again
             if (!m_hsSentSinceReceive && !m_drainingPeriodEvent.IsPending())
             {
                 m_hsSentSinceReceive = true;
@@ -398,7 +398,8 @@ QuicSocketBase::HandleHandshakePacket(Ptr<Packet> p, const QuicHeader& header)
     }
     if (m_isServerSide && !m_peerAddressValidated)
     {
-        m_bytesReceivedPreValidation += header.GetSerializedSize() + p->GetSize() + QUIC_AEAD_TAG_SIZE;
+        m_bytesReceivedPreValidation +=
+            header.GetSerializedSize() + p->GetSize() + QUIC_AEAD_TAG_SIZE;
         if (level == 1)
         {
             // RFC 9000, Section 8.1: a Handshake packet proves the client got the packets that
@@ -421,7 +422,8 @@ QuicSocketBase::HandleHandshakePacket(Ptr<Packet> p, const QuicHeader& header)
                             "Malformed frame");
             return;
         }
-        const QuicPacketType type = level == 0 ? QuicPacketType::INITIAL : QuicPacketType::HANDSHAKE;
+        const QuicPacketType type =
+            level == 0 ? QuicPacketType::INITIAL : QuicPacketType::HANDSHAKE;
         if (!sub.IsAllowedIn(type))
         {
             AbortConnection(QuicSubheader::TransportErrorCodes_t::PROTOCOL_VIOLATION,
@@ -599,7 +601,10 @@ QuicSocketBase::HandleTlsMessage(int level, uint8_t type, const std::vector<uint
         {
             m_tlsHelloDone = true;
             QuicTransportParameters tp;
-            if (!QuicTlsParser::FindExtension(type, body, QUIC_TLS_EXT_TRANSPORT_PARAMETERS, data) ||
+            if (!QuicTlsParser::FindExtension(type,
+                                              body,
+                                              QUIC_TLS_EXT_TRANSPORT_PARAMETERS,
+                                              data) ||
                 !QuicTlsParser::ParseTransportParameters(data, tp))
             {
                 AbortConnection(QuicSubheader::TransportErrorCodes_t::TRANSPORT_PARAMETER_ERROR,
@@ -676,6 +681,13 @@ QuicSocketBase::HandleTlsMessage(int level, uint8_t type, const std::vector<uint
                                                                m_alpnChosen));
             m_tcb->m_cWnd = m_tcb->m_initialCWnd;
             m_tcb->m_ssThresh = m_tcb->m_initialSsThresh;
+            if (m_halfRttData)
+            {
+                m_halfRttSend = true;
+                // after the flight that the caller is about to send
+                Simulator::ScheduleNow(&QuicSocketBase::FlushPendingWrites,
+                                       Ptr<QuicSocketBase>(this));
+            }
             return true;
         }
         if (level == 1 && type == TLS_CERTIFICATE)
@@ -770,6 +782,14 @@ QuicSocketBase::CompleteClientHandshake()
         SetState(OPEN);
         Simulator::ScheduleNow(&QuicSocketBase::ConnectionSucceeded, Ptr<QuicSocketBase>(this));
         m_congestionControl->CongestionStateSet(m_tcb, TcpSocketState::CA_OPEN);
+        m_replayingEarlyPackets = true;
+        std::vector<EarlyPacket> early;
+        early.swap(m_earlyPackets);
+        for (auto& e : early)
+        {
+            ReceivedData(e.packet, e.header, e.from);
+        }
+        m_replayingEarlyPackets = false;
     }
 }
 

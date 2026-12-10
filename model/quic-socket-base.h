@@ -145,10 +145,10 @@ class QuicSocketState : public TcpSocketState
                                      * detection considers a packet lost. In fraction of an RTT. */
     bool m_kUsingTimeLossDetection; /**< Whether time based loss detection is in use. If false, uses
                                      * FACK style loss detection. */
-    Time m_kDelayedAckTimeout; //!< The lenght of the peer's delayed ack timer.
-    uint8_t m_alarmType;       //!< The type of the next alarm
-    Time m_nextAlarmTrigger;   //<! Time of the next alarm
-    Time m_kDefaultInitialRtt; //!< The default RTT used before an RTT sample is taken.
+    Time m_kDelayedAckTimeout;      //!< The lenght of the peer's delayed ack timer.
+    uint8_t m_alarmType;            //!< The type of the next alarm
+    Time m_nextAlarmTrigger;        //<! Time of the next alarm
+    Time m_kDefaultInitialRtt;      //!< The default RTT used before an RTT sample is taken.
     uint32_t m_kMaxPacketsReceivedBeforeAckSend; //!< The number of packets to be received before an
                                                  //!< ACK is triggered
 
@@ -1098,6 +1098,14 @@ class QuicSocketBase : public QuicSocket
      */
     bool ResetStreamAt(uint64_t streamId, uint64_t errorCode, uint64_t reliableSize);
 
+    /**
+     * @return true when a server in the handshake may already send application data.
+     */
+    bool HalfRttSendAllowed() const
+    {
+        return m_halfRttSend && m_socketState == CONNECTING_SVR;
+    }
+
     /** @return true when this end announced grease_quic_bit and accepts a Fixed Bit of 0. */
     bool GreaseQuicBitAccepted() const
     {
@@ -1608,7 +1616,7 @@ class QuicSocketBase : public QuicSocket
         0}; //!< Largest segment size allowed on the path (configured segment size)
     uint32_t m_pmtudProbeMtu{0};   //!< IP MTU being probed
     uint32_t m_pmtudProbeCount{0}; //!< Probes sent at this size
-    bool m_padNextPacket{false}; //!< the next packet is expanded to 1200 bytes (path probe)
+    bool m_padNextPacket{false};   //!< the next packet is expanded to 1200 bytes (path probe)
     uint32_t m_pmtudProbePn{0};    //!< Packet number of the outstanding probe (0 = none)
     bool m_pmtudStarted{false};    //!< Initial MTU already applied
     bool m_pmtudSearchDone{true};  //!< Search finished or not started
@@ -1668,9 +1676,9 @@ class QuicSocketBase : public QuicSocket
     QuicTransportParameters m_peerParameters; //!< client: what the server announced
     uint64_t m_resumptionTicket{0};           //!< client: ticket the ClientHello offers
     bool m_earlyDataAccepted{false};          //!< server: the ClientHello had a valid ticket
-    uint64_t m_appCryptoOffset{0};     //!< offset of the next byte sent in CRYPTO frames of 1-RTT
-    QuicCryptoStream m_appCryptoRx;    //!< CRYPTO data received in 1-RTT packets
-    QuicTlsParser m_appParser;         //!< handshake messages read from it
+    uint64_t m_appCryptoOffset{0};  //!< offset of the next byte sent in CRYPTO frames of 1-RTT
+    QuicCryptoStream m_appCryptoRx; //!< CRYPTO data received in 1-RTT packets
+    QuicTlsParser m_appParser;      //!< handshake messages read from it
 
     /** The state of the ECN validation of a path (RFC 9000, Section 13.4.2). */
     enum EcnState : uint8_t
@@ -1699,23 +1707,25 @@ class QuicSocketBase : public QuicSocket
     };
 
     std::vector<EarlyPacket> m_earlyPackets; //!< kept until the handshake completes
-    bool m_replayingEarlyPackets{false};     //!< the packets above are being processed
-    bool m_resetStreamAt{false};             //!< attribute ResetStreamAt
-    bool m_peerResetStreamAt{false};         //!< the peer announced reset_stream_at
-    bool m_greaseQuicBit{false};             //!< attribute GreaseQuicBit
-    bool m_peerGreaseQuicBit{false};         //!< the peer announced grease_quic_bit
-    Ptr<UniformRandomVariable> m_greaseRv;   //!< makes the Fixed Bit of the packets that are sent
-    uint64_t m_peerMinAckDelayUs{0};         //!< min_ack_delay of the peer, in microseconds
-    uint32_t m_maxReceiveTimestamps{0};      //!< attribute MaxReceiveTimestampsPerAck
-    uint32_t m_receiveTimestampsExponent{0}; //!< attribute ReceiveTimestampsExponent
-    uint64_t m_peerMaxReceiveTimestamps{0};  //!< max_receive_timestamps_per_ack of the peer
+    bool m_halfRttData{true};                //!< attribute HalfRttData
+    bool m_halfRttSend{false};             //!< server: 1-RTT data may go before the client Finished
+    bool m_replayingEarlyPackets{false};   //!< the packets above are being processed
+    bool m_resetStreamAt{false};           //!< attribute ResetStreamAt
+    bool m_peerResetStreamAt{false};       //!< the peer announced reset_stream_at
+    bool m_greaseQuicBit{false};           //!< attribute GreaseQuicBit
+    bool m_peerGreaseQuicBit{false};       //!< the peer announced grease_quic_bit
+    Ptr<UniformRandomVariable> m_greaseRv; //!< makes the Fixed Bit of the packets that are sent
+    uint64_t m_peerMinAckDelayUs{0};       //!< min_ack_delay of the peer, in microseconds
+    uint32_t m_maxReceiveTimestamps{0};    //!< attribute MaxReceiveTimestampsPerAck
+    uint32_t m_receiveTimestampsExponent{0};     //!< attribute ReceiveTimestampsExponent
+    uint64_t m_peerMaxReceiveTimestamps{0};      //!< max_receive_timestamps_per_ack of the peer
     uint64_t m_peerReceiveTimestampsExponent{0}; //!< receive_timestamps_exponent of the peer
     std::map<uint64_t, Time> m_receiveTimes;     //!< when the latest packets arrived, by number
     uint64_t m_timestampedUpTo{0};               //!< packets up to this number were reported
     bool m_anyTimestamped{false};                //!< m_timestampedUpTo is meaningful
     TracedCallback<uint64_t, uint64_t> m_receiveTimestampTrace; //!< trace: packet, microseconds
-    bool m_ecnEnabled{false};           //!< attribute EnableEcn
-    EcnState m_ecnState{ECN_OFF};       //!< state of the validation
+    bool m_ecnEnabled{false};                                   //!< attribute EnableEcn
+    EcnState m_ecnState{ECN_OFF};                               //!< state of the validation
     uint8_t m_receivedEcn{0};           //!< ECN codepoint of the datagram being processed
     uint64_t m_ecnReceived[3]{0, 0, 0}; //!< packets received with ECT(0), ECT(1) and CE
     uint64_t m_peerEct0{0};             //!< ECT(0) count in the latest ACK_ECN of the peer
@@ -2013,8 +2023,8 @@ class QuicSocketBase : public QuicSocket
     mutable enum SocketErrno m_errno;        //!< Socket error code
     bool m_connected;                        //!< Check if connection is established
     bool m_zeroRttConnect; //!< True on a client socket that connected with a 0-RTT handshake
-    QuicConnectionId m_connectionId;   //!< Connection id
-    uint32_t m_vers;                   //!< Quic protocol version
+    QuicConnectionId m_connectionId;             //!< Connection id
+    uint32_t m_vers;                             //!< Quic protocol version
     std::string m_availableVersions{"00000001"}; //!< attribute AvailableVersions
     uint32_t m_firstVersion{0};                  //!< the version of the first Initial of the client
     bool m_versionUpgraded{false};     //!< a compatible version negotiation changed the version
@@ -2079,9 +2089,9 @@ class QuicSocketBase : public QuicSocket
                                     //!< close, when it expires all closes
     Time m_rto;                     //!< Probe timeout, as armed in the last loss detection timer
     TracedCallback<Time, Time> m_rtoTrace; //!< Trace of the probe timeout
-    EventId m_sendAckEvent;         //!< Send ACK timeout event
-    EventId m_delAckEvent;          //!< Delayed ACK timeout event
-    bool m_flushOnClose;            //!< Control behavior on connection close
+    EventId m_sendAckEvent;                //!< Send ACK timeout event
+    EventId m_delAckEvent;                 //!< Delayed ACK timeout event
+    bool m_flushOnClose;                   //!< Control behavior on connection close
     bool m_closeOnEmpty; //!< True if the socket will close after sending the buffered packets
 
     // Congestion Control

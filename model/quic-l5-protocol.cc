@@ -477,7 +477,8 @@ QuicL5Protocol::GetMaxData()
 uint64_t
 QuicL5Protocol::ConnectionSendWindow() const
 {
-    if (m_socket->GetSocketState() != QuicSocket::OPEN && !m_socket->IsFlushingOnClose())
+    if (m_socket->GetSocketState() != QuicSocket::OPEN && !m_socket->IsFlushingOnClose() &&
+        !m_socket->HalfRttSendAllowed())
     {
         return 0; // no application data before the handshake completes
     }
