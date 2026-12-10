@@ -31,7 +31,7 @@ contrib/quic/
 ├── helper/      # QuicHelper (InstallQuic)
 ├── examples/    # quic-example, quic-video-streaming, quic-loss-stress
 ├── scripts/     # streaming_experiment.py
-├── results/     # streaming-loss.csv
+├── results/     # streaming-loss*.csv
 └── test/        # eleven ns-3 suites, among them "quic", "quic-features", "quic-wire", "quic-frames", "quic-handshake" and "quic-extensions" (see test/TESTS.md), the packet linter, the qlog validator and the behaviour oracle
 ```
 
@@ -88,6 +88,7 @@ The results directory contains two files for the same experiment.
 
 - `results/streaming-loss.csv` holds the data of the paper, produced by the module as it was at that time (`a4debf5`).
 - `results/streaming-loss-v1.1.0.csv` holds the same experiment with release v1.1.0, which contains the loss-recovery corrections of 2026-11-23: the client Handshake is repeated, control frames are covered by the loss timer, RESET_STREAM and STOP_SENDING are retransmitted, CONNECTION_CLOSE is repeated, and retransmissions leave room for an ACK.
+- `results/streaming-loss-v2.0.0.csv` holds the same experiment with release v2.0.0 (RFC wire format, real packet sizes, RFC 9002 recovery). The TCP rows are bit-identical to v1.1.0 (1890 rows), which confirms that nothing outside QUIC changed. The QUIC video p99 delay at no loss goes from 24.5 to 24.6 ms (16-byte AEAD tag per packet). At 3% random loss it falls from 212 to 157 ms (quic-rr) and from 162 to 142 ms (quic-sfifo), and the share of video messages later than 150 ms falls from 2.9% to 1.2% and from 1.6% to 0.9%; with bursts of 4 losses the change is within 5 ms.
 
 The three TCP variants are identical in both files. For QUIC, 574 of the 630 rows per variant differ, by a small amount. The 99th percentile of the video flow drops by about 1 to 10 ms at 1 to 2% loss (for example from 83.4 to 74.1 ms with round-robin at 1% uniform loss). The share of messages later than 150 ms changes by less than 0.2 percentage points, except at 3% uniform loss (from 3.13 to 2.94% with round-robin).
 
