@@ -134,15 +134,25 @@ class QuicSubheader : public Header
         PATH_RESPONSE = 0x1b,        //!< Path Response    RFC 9000 §19.18 (era 0x0F no draft-13)
         CONNECTION_CLOSE = 0x1c,     //!< Connection Close RFC 9000 §19.19 (era 0x02 no draft-13)
         CONNECTION_CLOSE_APP =
-            0x1d,              //!< Conn Close App   RFC 9000 §19.19 (era APPLICATION_CLOSE=0x03)
-        HANDSHAKE_DONE = 0x1e, //!< Handshake Done   RFC 9000 §19.20
-        IMMEDIATE_ACK = 0x1f,  //!< Immediate Ack    draft-ietf-quic-ack-frequency (msquic)
+            0x1d,               //!< Conn Close App   RFC 9000 §19.19 (era APPLICATION_CLOSE=0x03)
+        HANDSHAKE_DONE = 0x1e,  //!< Handshake Done   RFC 9000 §19.20
+        IMMEDIATE_ACK = 0x1f,   //!< Immediate Ack    draft-ietf-quic-ack-frequency (msquic)
         RESET_STREAM_AT = 0x24, //!< Reset Stream At   draft-ietf-quic-reliable-stream-reset
         ACK_RECEIVE_TIMESTAMPS = 0x03178307,     //!< ACK with receive timestamps (temporary value)
         ACK_RECEIVE_TIMESTAMPS_ECN = 0x03178308, //!< ... and ECN counts (temporary value)
-        DATAGRAM = 0x30,       //!< Datagram, to the end of the packet  RFC 9221
-        DATAGRAM_LEN = 0x31,   //!< Datagram with a length              RFC 9221
-        ACK_FREQUENCY = 0xaf   //!< Ack Frequency    draft-ietf-quic-ack-frequency (msquic)
+        PATH_ACK = 0x3e,                    //!< ACK of a packet number space per path   RFC 10069
+        PATH_ACK_ECN = 0x3f,                //!< ... with ECN counts                     RFC 10069
+        PATH_ABANDON = 0x3e75,              //!< Path Abandon               RFC 10069
+        PATH_STATUS_BACKUP = 0x3e76,        //!< Path Status Backup         RFC 10069
+        PATH_STATUS_AVAILABLE = 0x3e77,     //!< Path Status Available      RFC 10069
+        PATH_NEW_CONNECTION_ID = 0x3e78,    //!< Path New Connection Id     RFC 10069
+        PATH_RETIRE_CONNECTION_ID = 0x3e79, //!< Path Retire Connection Id  RFC 10069
+        MAX_PATH_ID = 0x3e7a,               //!< Max Path Id                RFC 10069
+        PATHS_BLOCKED = 0x3e7b,             //!< Paths Blocked              RFC 10069
+        PATH_CIDS_BLOCKED = 0x3e7c,         //!< Path Cids Blocked          RFC 10069
+        DATAGRAM = 0x30,                    //!< Datagram, to the end of the packet  RFC 9221
+        DATAGRAM_LEN = 0x31,                //!< Datagram with a length              RFC 9221
+        ACK_FREQUENCY = 0xaf //!< Ack Frequency    draft-ietf-quic-ack-frequency (msquic)
     } TypeFrame_t;
 
     // Backward-compat aliases para código legado que ainda usa os nomes antigos do draft-13
@@ -1009,7 +1019,102 @@ class QuicSubheader : public Header
     /** @return true for an ACK frame with ECN counts, with or without timestamps. */
     bool HasEcnCounts() const
     {
-        return m_frameType == ACK_ECN || m_frameType == ACK_RECEIVE_TIMESTAMPS_ECN;
+        return m_frameType == ACK_ECN || m_frameType == ACK_RECEIVE_TIMESTAMPS_ECN ||
+               m_frameType == PATH_ACK_ECN;
+    }
+
+    /**
+     * Create a PATH_ACK frame (RFC 10069, Section 4.1): the ranges of an ACK frame for the packet
+     * number space of a path.
+     *
+     * @param pathId the path identifier.
+     * @param ack an ACK or ACK_ECN frame with the ranges and the delay.
+     * @return the frame.
+     */
+    static QuicSubheader CreatePathAck(uint64_t pathId, const QuicSubheader& ack);
+
+    /**
+     * Create a PATH_ABANDON frame (RFC 10069, Section 4.2).
+     *
+     * @param pathId the path to abandon.
+     * @param errorCode the reason.
+     * @return the frame.
+     */
+    static QuicSubheader CreatePathAbandon(uint64_t pathId, uint64_t errorCode);
+
+    /**
+     * Create a PATH_STATUS_BACKUP or PATH_STATUS_AVAILABLE frame (RFC 10069, Section 4.3).
+     *
+     * @param pathId the path.
+     * @param sequence the path status sequence number.
+     * @param available true for PATH_STATUS_AVAILABLE, false for PATH_STATUS_BACKUP.
+     * @return the frame.
+     */
+    static QuicSubheader CreatePathStatus(uint64_t pathId, uint64_t sequence, bool available);
+
+    /**
+     * Create a PATH_NEW_CONNECTION_ID frame (RFC 10069, Section 4.4).
+     *
+     * @param pathId the path the id is for.
+     * @param sequence the sequence number of the id on that path.
+     * @param retirePriorTo the ids below this sequence number are retired.
+     * @param connectionId the id.
+     * @param tokenHi upper 64 bits of the stateless reset token.
+     * @param tokenLo lower 64 bits of the stateless reset token.
+     * @return the frame.
+     */
+    static QuicSubheader CreatePathNewConnectionId(uint64_t pathId,
+                                                   uint64_t sequence,
+                                                   uint64_t retirePriorTo,
+                                                   const QuicConnectionId& connectionId,
+                                                   uint64_t tokenHi,
+                                                   uint64_t tokenLo);
+
+    /**
+     * Create a PATH_RETIRE_CONNECTION_ID frame (RFC 10069, Section 4.5).
+     *
+     * @param pathId the path.
+     * @param sequence the sequence number of the id to retire.
+     * @return the frame.
+     */
+    static QuicSubheader CreatePathRetireConnectionId(uint64_t pathId, uint64_t sequence);
+
+    /**
+     * Create a MAX_PATH_ID or a PATHS_BLOCKED frame (RFC 10069, Sections 4.6 and 4.7).
+     *
+     * @param type MAX_PATH_ID or PATHS_BLOCKED.
+     * @param maxPathId the maximum path identifier.
+     * @return the frame.
+     */
+    static QuicSubheader CreateMaxPathId(uint64_t type, uint64_t maxPathId);
+
+    /**
+     * Create a PATH_CIDS_BLOCKED frame (RFC 10069, Section 4.8).
+     *
+     * @param pathId the path.
+     * @param nextSequence the next sequence number the sender would use.
+     * @return the frame.
+     */
+    static QuicSubheader CreatePathCidsBlocked(uint64_t pathId, uint64_t nextSequence);
+
+    /** @return true for a frame of RFC 10069 that has a Path Identifier. */
+    bool IsMultipathFrame() const
+    {
+        return m_frameType == PATH_ACK || m_frameType == PATH_ACK_ECN ||
+               (m_frameType >= PATH_ABANDON && m_frameType <= PATH_CIDS_BLOCKED);
+    }
+
+    /** @return true for a PATH_ACK frame, with or without ECN counts. */
+    bool IsPathAck() const
+    {
+        return m_frameType == PATH_ACK || m_frameType == PATH_ACK_ECN;
+    }
+
+    /** @return the Path Identifier (the Maximum Path Identifier of MAX_PATH_ID and PATHS_BLOCKED).
+     */
+    uint64_t GetPathId() const
+    {
+        return m_pathId;
     }
 
     /** @return true for a RESET_STREAM_AT frame. */
@@ -1089,11 +1194,12 @@ class QuicSubheader : public Header
      */
     std::vector<uint64_t> AckWireRanges() const;
 
-    uint64_t m_frameType; //!< Frame type
-    uint64_t m_streamId;  //!< Stream id
-    uint64_t m_errorCode; //!< Error code
+    uint64_t m_frameType;                   //!< Frame type
+    uint64_t m_streamId;                    //!< Stream id
+    uint64_t m_errorCode;                   //!< Error code
     std::vector<TimestampRange> m_tsRanges; //!< receive timestamps of an ACK frame
-    uint64_t m_reliableSize{0}; //!< reliable size of a RESET_STREAM_AT frame
+    uint64_t m_reliableSize{0};             //!< reliable size of a RESET_STREAM_AT frame
+    uint64_t m_pathId{0};                   //!< Path Identifier of the frames of RFC 10069
     uint64_t m_triggerFrameType{
         0};            //!< CONNECTION_CLOSE: the frame type that triggered the error (0 = unknown)
     uint64_t m_offset; //!< Offset

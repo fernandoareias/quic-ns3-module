@@ -87,6 +87,8 @@ class QuicTransportParameters : public Header
     static constexpr uint64_t MAX_DATAGRAM_FRAME_SIZE = 0x20;
     /** Identifier of grease_quic_bit (RFC 9287). */
     static constexpr uint64_t GREASE_QUIC_BIT = 0x2ab2;
+    /** Identifier of initial_max_path_id (RFC 10069). */
+    static constexpr uint64_t INITIAL_MAX_PATH_ID = 0x3e;
     /** Identifier of reset_stream_at (draft-ietf-quic-reliable-stream-reset). */
     static constexpr uint64_t RESET_STREAM_AT = 0x1d;
 
@@ -191,7 +193,8 @@ class QuicTransportParameters : public Header
     /** @param val max_ack_delay in milliseconds. */
     void SetMaxAckDelay(uint64_t val);
 
-    /** @return min_ack_delay in microseconds, 0 when the endpoint does not support ACK_FREQUENCY. */
+    /** @return min_ack_delay in microseconds, 0 when the endpoint does not support ACK_FREQUENCY.
+     */
     /** @return max_receive_timestamps_per_ack of the draft, 0 when the endpoint takes none. */
     uint64_t GetMaxReceiveTimestampsPerAck() const
     {
@@ -245,6 +248,26 @@ class QuicTransportParameters : public Header
         m_has_version_information = true;
         m_chosen_version = chosen;
         m_available_versions = available;
+    }
+
+    /** @return true when the endpoint sent initial_max_path_id (RFC 10069), which enables
+     * multipath. */
+    bool HasInitialMaxPathId() const
+    {
+        return m_has_initial_max_path_id;
+    }
+
+    /** @return initial_max_path_id, the largest path identifier the endpoint will maintain. */
+    uint64_t GetInitialMaxPathId() const
+    {
+        return m_initial_max_path_id;
+    }
+
+    /** @param maxPathId initial_max_path_id to send, at most 2^32 - 1. */
+    void SetInitialMaxPathId(uint64_t maxPathId)
+    {
+        m_has_initial_max_path_id = true;
+        m_initial_max_path_id = maxPathId;
     }
 
     /** @return max_datagram_frame_size (RFC 9221), 0 when the endpoint does not take datagrams. */
@@ -367,25 +390,27 @@ class QuicTransportParameters : public Header
     uint64_t m_stateless_reset_token_lo{0};   //!< lower 64 bits of stateless_reset_token
     uint8_t m_ack_delay_exponent{3};          //!< ack_delay_exponent
     uint64_t m_initial_max_stream_id_uni{0};  //!< initial_max_streams_uni
-    uint64_t m_initial_max_stream_data_bidi_remote{0}; //!< initial_max_stream_data_bidi_remote
-    uint64_t m_initial_max_stream_data_uni{0};         //!< initial_max_stream_data_uni
-    uint64_t m_max_receive_timestamps_per_ack{0};      //!< max_receive_timestamps_per_ack
-    uint64_t m_receive_timestamps_exponent{0};         //!< receive_timestamps_exponent
-    bool m_has_version_information{false};             //!< version_information is present
-    uint32_t m_chosen_version{0};                      //!< its Chosen Version
-    std::vector<uint32_t> m_available_versions;        //!< its Available Versions
-    uint64_t m_max_datagram_frame_size{0};             //!< max_datagram_frame_size
-    bool m_grease_quic_bit{false};                     //!< grease_quic_bit is present
-    bool m_reset_stream_at{false};                     //!< reset_stream_at is present
-    uint64_t m_min_ack_delay{0};                       //!< min_ack_delay in microseconds
-    uint64_t m_max_ack_delay{25};                      //!< max_ack_delay in milliseconds
-    uint64_t m_active_connection_id_limit{2};          //!< active_connection_id_limit
-    uint8_t m_disable_active_migration{0};             //!< disable_active_migration
-    QuicConnectionId m_initial_source_connection_id;   //!< initial_source_connection_id
+    uint64_t m_initial_max_stream_data_bidi_remote{0};     //!< initial_max_stream_data_bidi_remote
+    uint64_t m_initial_max_stream_data_uni{0};             //!< initial_max_stream_data_uni
+    uint64_t m_max_receive_timestamps_per_ack{0};          //!< max_receive_timestamps_per_ack
+    uint64_t m_receive_timestamps_exponent{0};             //!< receive_timestamps_exponent
+    bool m_has_version_information{false};                 //!< version_information is present
+    uint32_t m_chosen_version{0};                          //!< its Chosen Version
+    std::vector<uint32_t> m_available_versions;            //!< its Available Versions
+    bool m_has_initial_max_path_id{false};                 //!< initial_max_path_id was sent
+    uint64_t m_initial_max_path_id{0};                     //!< initial_max_path_id
+    uint64_t m_max_datagram_frame_size{0};                 //!< max_datagram_frame_size
+    bool m_grease_quic_bit{false};                         //!< grease_quic_bit is present
+    bool m_reset_stream_at{false};                         //!< reset_stream_at is present
+    uint64_t m_min_ack_delay{0};                           //!< min_ack_delay in microseconds
+    uint64_t m_max_ack_delay{25};                          //!< max_ack_delay in milliseconds
+    uint64_t m_active_connection_id_limit{2};              //!< active_connection_id_limit
+    uint8_t m_disable_active_migration{0};                 //!< disable_active_migration
+    QuicConnectionId m_initial_source_connection_id;       //!< initial_source_connection_id
     QuicConnectionId m_original_destination_connection_id; //!< original_destination_connection_id
     QuicConnectionId m_retry_source_connection_id;         //!< retry_source_connection_id
-    std::map<uint64_t, std::vector<uint8_t>> m_raw; //!< parameters that have no accessor
-    bool m_valid{true};                             //!< the bytes read were valid parameters
+    std::map<uint64_t, std::vector<uint8_t>> m_raw;        //!< parameters that have no accessor
+    bool m_valid{true};                                    //!< the bytes read were valid parameters
 };
 
 } // namespace ns3

@@ -102,7 +102,7 @@ packet linter (`test/tools/quic_pcap_lint.py`) or a case of `quic-wire` and `qui
 | RFC 9287 GREASE bit | done: `GreaseQuicBit` announces it; with both ends, Handshake and 1-RTT packets get a random Fixed Bit and a stack that did not announce drops them (quic-extensions) | F9 |
 | RFC 9368 compatible version negotiation | done: `AvailableVersions` and the version_information parameter; a server moves to the first shared version when it is compatible, the client follows and checks the Chosen Version, with VERSION_NEGOTIATION_ERROR (0x11) otherwise (quic-extensions) | F9 |
 | RFC 9369 QUIC version 2 | done: version 0x6b3343cf with its packet type bits, started with `InitialVersion` or reached by compatible negotiation; the cryptographic changes (salt, labels) do not apply to emulated keys (quic-extensions, quic-wire, the linter) | F9 |
-| RFC 10069 Multipath | missing | F11 |
+| RFC 10069 Multipath | partial | F11 | Frames and initial_max_path_id on the wire (`quic-extensions`: multipath frames); no negotiation, no per-path packet number spaces, recovery or congestion control |
 | RFC 9438 CUBIC | done: the target uses the smoothed RTT, alpha_cubic becomes 1 when the estimate reaches W_max, growth is capped at 1.5 times per RTT; msquic's rule for an application-limited sender and HyStart++ off by default stay as choices | F8 |
 | RFC 9406 HyStart++ | done (off by default) | |
 | RFC 8899 DPLPMTUD | partial | F5 |

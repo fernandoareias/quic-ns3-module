@@ -3087,6 +3087,14 @@ QuicSocketBase::OnReceivedFrame(QuicSubheader& sub)
     }
 
     default:
+        if (sub.IsMultipathFrame())
+        {
+            // RFC 10069, Section 2: the frames are a PROTOCOL_VIOLATION unless multipath was
+            // negotiated, which this module does not do yet
+            AbortConnection(QuicSubheader::TransportErrorCodes_t::PROTOCOL_VIOLATION,
+                            "Multipath frame without multipath negotiated");
+            return;
+        }
         // RFC 9000 §12.4: receiver MUST treat unknown frame types as FRAME_ENCODING_ERROR
         AbortConnection(QuicSubheader::TransportErrorCodes_t::FRAME_ENCODING_ERROR,
                         "Received unknown frame type");

@@ -488,6 +488,38 @@ QuicSubheader::Encode(Writer& w) const
         w.VarInt(m_ackFreqReordering);
         break;
 
+    case PATH_ABANDON:
+        w.VarInt(m_pathId);
+        w.VarInt(m_errorCode);
+        break;
+
+    case PATH_STATUS_BACKUP:
+    case PATH_STATUS_AVAILABLE:
+    case PATH_RETIRE_CONNECTION_ID:
+    case PATH_CIDS_BLOCKED:
+        w.VarInt(m_pathId);
+        w.VarInt(m_sequence);
+        break;
+
+    case PATH_NEW_CONNECTION_ID:
+        w.VarInt(m_pathId);
+        w.VarInt(m_sequence);
+        w.VarInt(m_retirePriorTo);
+        w.U8(m_connectionId.GetLength());
+        w.Bytes(m_connectionId.GetBytes(), m_connectionId.GetLength());
+        w.U64(m_resetTokenHi);
+        w.U64(m_resetTokenLo);
+        break;
+
+    case MAX_PATH_ID:
+    case PATHS_BLOCKED:
+        w.VarInt(m_pathId);
+        break;
+
+    case PATH_ACK: // RFC 10069 Section 4.1
+    case PATH_ACK_ECN:
+        w.VarInt(m_pathId);
+        [[fallthrough]];
     case ACK: // RFC 9000 Section 19.3
     case ACK_ECN:
     case ACK_RECEIVE_TIMESTAMPS:
@@ -568,6 +600,7 @@ QuicSubheader::Deserialize(Buffer::Iterator start)
     m_offset = 0;
     m_length = 0;
     m_reliableSize = 0;
+    m_pathId = 0;
     m_token.clear();
     m_reasonPhrase.clear();
 
@@ -741,12 +774,57 @@ QuicSubheader::Deserialize(Buffer::Iterator start)
         }
         break;
 
+    case PATH_ABANDON:
+        if (!r.VarInt(m_pathId) || !r.VarInt(m_errorCode))
+        {
+            return fail(TransportErrorCodes_t::FRAME_ENCODING_ERROR);
+        }
+        break;
+
+    case PATH_STATUS_BACKUP:
+    case PATH_STATUS_AVAILABLE:
+    case PATH_RETIRE_CONNECTION_ID:
+    case PATH_CIDS_BLOCKED:
+        if (!r.VarInt(m_pathId) || !r.VarInt(m_sequence))
+        {
+            return fail(TransportErrorCodes_t::FRAME_ENCODING_ERROR);
+        }
+        break;
+
+    case PATH_NEW_CONNECTION_ID: {
+        uint8_t cidLength = 0;
+        std::vector<uint8_t> cid;
+        if (!r.VarInt(m_pathId) || !r.VarInt(m_sequence) || !r.VarInt(m_retirePriorTo) ||
+            !r.U8(cidLength) || cidLength < 1 || cidLength > QuicConnectionId::MAX_LENGTH ||
+            !r.Bytes(cid, cidLength) || !r.U64(m_resetTokenHi) || !r.U64(m_resetTokenLo) ||
+            m_retirePriorTo > m_sequence)
+        {
+            return fail(TransportErrorCodes_t::FRAME_ENCODING_ERROR);
+        }
+        m_connectionId = QuicConnectionId(cid.data(), cidLength);
+        break;
+    }
+
+    case MAX_PATH_ID:
+    case PATHS_BLOCKED:
+        if (!r.VarInt(m_pathId))
+        {
+            return fail(TransportErrorCodes_t::FRAME_ENCODING_ERROR);
+        }
+        break;
+
+    case PATH_ACK:
+    case PATH_ACK_ECN:
     case ACK:
     case ACK_ECN:
     case ACK_RECEIVE_TIMESTAMPS:
     case ACK_RECEIVE_TIMESTAMPS_ECN: {
         uint64_t count = 0;
         uint64_t firstRange = 0;
+        if (IsPathAck() && !r.VarInt(m_pathId))
+        {
+            return fail(TransportErrorCodes_t::FRAME_ENCODING_ERROR);
+        }
         if (!r.VarInt(m_largestAcknowledged) || !r.VarInt(m_ackDelay) || !r.VarInt(count) ||
             !r.VarInt(firstRange) || firstRange > m_largestAcknowledged || count > r.Left())
         {
@@ -1259,6 +1337,84 @@ QuicSubheader::CreateResetStreamAt(uint64_t streamId,
 }
 
 QuicSubheader
+QuicSubheader::CreatePathAck(uint64_t pathId, const QuicSubheader& ack)
+{
+    QuicSubheader sub = ack;
+    sub.m_frameType = ack.HasEcnCounts() ? PATH_ACK_ECN : PATH_ACK;
+    sub.m_pathId = pathId;
+    return sub;
+}
+
+QuicSubheader
+QuicSubheader::CreatePathAbandon(uint64_t pathId, uint64_t errorCode)
+{
+    QuicSubheader sub;
+    sub.SetFrameType(PATH_ABANDON);
+    sub.m_pathId = pathId;
+    sub.m_errorCode = errorCode;
+    return sub;
+}
+
+QuicSubheader
+QuicSubheader::CreatePathStatus(uint64_t pathId, uint64_t sequence, bool available)
+{
+    QuicSubheader sub;
+    sub.SetFrameType(available ? PATH_STATUS_AVAILABLE : PATH_STATUS_BACKUP);
+    sub.m_pathId = pathId;
+    sub.m_sequence = sequence;
+    return sub;
+}
+
+QuicSubheader
+QuicSubheader::CreatePathNewConnectionId(uint64_t pathId,
+                                         uint64_t sequence,
+                                         uint64_t retirePriorTo,
+                                         const QuicConnectionId& connectionId,
+                                         uint64_t tokenHi,
+                                         uint64_t tokenLo)
+{
+    QuicSubheader sub;
+    sub.SetFrameType(PATH_NEW_CONNECTION_ID);
+    sub.m_pathId = pathId;
+    sub.m_sequence = sequence;
+    sub.m_retirePriorTo = retirePriorTo;
+    sub.SetConnectionId(connectionId);
+    sub.m_resetTokenHi = tokenHi;
+    sub.m_resetTokenLo = tokenLo;
+    return sub;
+}
+
+QuicSubheader
+QuicSubheader::CreatePathRetireConnectionId(uint64_t pathId, uint64_t sequence)
+{
+    QuicSubheader sub;
+    sub.SetFrameType(PATH_RETIRE_CONNECTION_ID);
+    sub.m_pathId = pathId;
+    sub.m_sequence = sequence;
+    return sub;
+}
+
+QuicSubheader
+QuicSubheader::CreateMaxPathId(uint64_t type, uint64_t maxPathId)
+{
+    NS_ABORT_MSG_UNLESS(type == MAX_PATH_ID || type == PATHS_BLOCKED, "not a MAX_PATH_ID frame");
+    QuicSubheader sub;
+    sub.SetFrameType(type);
+    sub.m_pathId = maxPathId;
+    return sub;
+}
+
+QuicSubheader
+QuicSubheader::CreatePathCidsBlocked(uint64_t pathId, uint64_t nextSequence)
+{
+    QuicSubheader sub;
+    sub.SetFrameType(PATH_CIDS_BLOCKED);
+    sub.m_pathId = pathId;
+    sub.m_sequence = nextSequence;
+    return sub;
+}
+
+QuicSubheader
 QuicSubheader::CreateDatagram(uint64_t length)
 {
     QuicSubheader sub;
@@ -1493,8 +1649,14 @@ QuicSubheader::IsAllowedIn(QuicPacketType type) const
     case NEW_TOKEN:
     case PATH_RESPONSE:
     case HANDSHAKE_DONE:
+    case PATH_ACK:
+    case PATH_ACK_ECN:
         return type == QuicPacketType::ONE_RTT;
     default:
+        if (IsMultipathFrame())
+        {
+            return type == QuicPacketType::ONE_RTT;
+        }
         return early;
     }
 }

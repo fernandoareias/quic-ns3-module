@@ -158,6 +158,8 @@ QuicTransportParameters::ResetToDefaults()
     m_initial_max_stream_data_uni = 0;
     m_min_ack_delay = 0;
     m_max_datagram_frame_size = 0;
+    m_has_initial_max_path_id = false;
+    m_initial_max_path_id = 0;
     m_max_receive_timestamps_per_ack = 0;
     m_receive_timestamps_exponent = 0;
     m_has_version_information = false;
@@ -290,6 +292,10 @@ QuicTransportParameters::EncodeEntries() const
             put(v);
         }
         AppendBytesEntry(out, VERSION_INFORMATION, value);
+    }
+    if (m_has_initial_max_path_id)
+    {
+        AppendVarIntEntry(out, INITIAL_MAX_PATH_ID, m_initial_max_path_id);
     }
     if (m_max_datagram_frame_size != 0)
     {
@@ -507,6 +513,12 @@ QuicTransportParameters::Deserialize(Buffer::Iterator start)
             ok = isNumber;
             m_max_datagram_frame_size = number;
             break;
+        case INITIAL_MAX_PATH_ID:
+            // RFC 10069, Section 2.1: at most 2^32 - 1
+            ok = isNumber && number <= 0xffffffffULL;
+            m_has_initial_max_path_id = true;
+            m_initial_max_path_id = number;
+            break;
         case GREASE_QUIC_BIT:
             // RFC 9287, Section 3: the parameter has no value
             ok = value.empty();
@@ -607,6 +619,8 @@ operator==(const QuicTransportParameters& lhs, const QuicTransportParameters& rh
            lhs.m_chosen_version == rhs.m_chosen_version &&
            lhs.m_available_versions == rhs.m_available_versions &&
            lhs.m_max_datagram_frame_size == rhs.m_max_datagram_frame_size &&
+           lhs.m_has_initial_max_path_id == rhs.m_has_initial_max_path_id &&
+           lhs.m_initial_max_path_id == rhs.m_initial_max_path_id &&
            lhs.m_grease_quic_bit == rhs.m_grease_quic_bit &&
            lhs.m_reset_stream_at == rhs.m_reset_stream_at &&
            lhs.m_active_connection_id_limit == rhs.m_active_connection_id_limit &&

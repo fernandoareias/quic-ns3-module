@@ -126,23 +126,166 @@ class ExtensionWireTest : public TestCase
 };
 
 /**
+ * The wire format of the frames and of the transport parameter of RFC 10069 (multipath).
+ */
+class MultipathWireTest : public TestCase
+{
+  public:
+    MultipathWireTest()
+        : TestCase("multipath frames and initial_max_path_id on the wire")
+    {
+    }
+
+  private:
+    /**
+     * @param frame a frame.
+     * @return its bytes.
+     */
+    static std::vector<uint8_t> Bytes(const QuicSubheader& frame)
+    {
+        Ptr<Packet> p = Create<Packet>(0);
+        p->AddHeader(frame);
+        std::vector<uint8_t> bytes(p->GetSize());
+        p->CopyData(bytes.data(), bytes.size());
+        return bytes;
+    }
+
+    /**
+     * @param bytes the bytes of a frame.
+     * @return the frame read from them.
+     */
+    static QuicSubheader Read(const std::vector<uint8_t>& bytes)
+    {
+        Ptr<Packet> p = Create<Packet>(bytes.data(), bytes.size());
+        QuicSubheader frame;
+        p->RemoveHeader(frame);
+        return frame;
+    }
+
+    void DoRun() override
+    {
+        // PATH_ABANDON: type 0x3e75 in two bytes, path 2, error APPLICATION_ABANDON_PATH 0x3e
+        auto abandon = Bytes(QuicSubheader::CreatePathAbandon(2, 0x3e));
+        NS_TEST_EXPECT_MSG_EQ((abandon == std::vector<uint8_t>{0x7e, 0x75, 0x02, 0x3e}),
+                              true,
+                              "PATH_ABANDON bytes");
+        QuicSubheader back = Read(abandon);
+        NS_TEST_EXPECT_MSG_EQ(back.IsValid(), true, "valid");
+        NS_TEST_EXPECT_MSG_EQ(back.GetPathId(), 2, "path");
+        NS_TEST_EXPECT_MSG_EQ(back.GetErrorCode(), 0x3e, "error");
+
+        NS_TEST_EXPECT_MSG_EQ((Bytes(QuicSubheader::CreatePathStatus(1, 7, false)) ==
+                               std::vector<uint8_t>{0x7e, 0x76, 0x01, 0x07}),
+                              true,
+                              "PATH_STATUS_BACKUP");
+        NS_TEST_EXPECT_MSG_EQ((Bytes(QuicSubheader::CreatePathStatus(1, 7, true)) ==
+                               std::vector<uint8_t>{0x7e, 0x77, 0x01, 0x07}),
+                              true,
+                              "PATH_STATUS_AVAILABLE");
+        NS_TEST_EXPECT_MSG_EQ((Bytes(QuicSubheader::CreatePathRetireConnectionId(3, 4)) ==
+                               std::vector<uint8_t>{0x7e, 0x79, 0x03, 0x04}),
+                              true,
+                              "PATH_RETIRE_CONNECTION_ID");
+        NS_TEST_EXPECT_MSG_EQ(
+            (Bytes(QuicSubheader::CreateMaxPathId(QuicSubheader::MAX_PATH_ID, 5)) ==
+             std::vector<uint8_t>{0x7e, 0x7a, 0x05}),
+            true,
+            "MAX_PATH_ID");
+        NS_TEST_EXPECT_MSG_EQ(
+            (Bytes(QuicSubheader::CreateMaxPathId(QuicSubheader::PATHS_BLOCKED, 5)) ==
+             std::vector<uint8_t>{0x7e, 0x7b, 0x05}),
+            true,
+            "PATHS_BLOCKED");
+        NS_TEST_EXPECT_MSG_EQ((Bytes(QuicSubheader::CreatePathCidsBlocked(1, 9)) ==
+                               std::vector<uint8_t>{0x7e, 0x7c, 0x01, 0x09}),
+                              true,
+                              "PATH_CIDS_BLOCKED");
+
+        // PATH_NEW_CONNECTION_ID: path, sequence, retire prior to, length, id, token
+        const uint8_t idBytes[] = {1, 2, 3, 4, 5, 6, 7, 8};
+        QuicConnectionId cid(idBytes, 8);
+        auto fresh = Bytes(QuicSubheader::CreatePathNewConnectionId(1, 2, 1, cid, 0x11, 0x22));
+        NS_TEST_EXPECT_MSG_EQ(fresh.size(), 2 + 3 + 1 + 8 + 16, "size");
+        NS_TEST_EXPECT_MSG_EQ((fresh[0] == 0x7e && fresh[1] == 0x78), true, "type");
+        QuicSubheader freshBack = Read(fresh);
+        NS_TEST_EXPECT_MSG_EQ(freshBack.IsValid(), true, "valid");
+        NS_TEST_EXPECT_MSG_EQ(freshBack.GetPathId(), 1, "path");
+        NS_TEST_EXPECT_MSG_EQ(freshBack.GetSequence(), 2, "sequence");
+        NS_TEST_EXPECT_MSG_EQ((freshBack.GetConnectionId() == cid), true, "id");
+        auto wrong = Bytes(QuicSubheader::CreatePathNewConnectionId(1, 2, 3, cid, 0, 0));
+        NS_TEST_EXPECT_MSG_EQ(Read(wrong).IsValid(), false, "retire prior to above the sequence");
+
+        // PATH_ACK: the path first, then the fields of an ACK
+        std::vector<uint64_t> gaps;
+        std::vector<uint64_t> blocks;
+        QuicSubheader ack = QuicSubheader::CreateAck(10, 25, 8, gaps, blocks);
+        auto pathAck = Bytes(QuicSubheader::CreatePathAck(4, ack));
+        NS_TEST_EXPECT_MSG_EQ((pathAck[0] == 0x3e && pathAck[1] == 0x04), true, "type and path");
+        QuicSubheader pathBack = Read(pathAck);
+        NS_TEST_EXPECT_MSG_EQ(pathBack.IsValid(), true, "valid");
+        NS_TEST_EXPECT_MSG_EQ(pathBack.IsPathAck(), true, "a PATH_ACK");
+        NS_TEST_EXPECT_MSG_EQ(pathBack.IsAck(), false, "not a plain ACK");
+        NS_TEST_EXPECT_MSG_EQ(pathBack.GetPathId(), 4, "path");
+        NS_TEST_EXPECT_MSG_EQ(pathBack.GetLargestAcknowledged(), 10, "largest");
+
+        // only 1-RTT packets carry the frames
+        NS_TEST_EXPECT_MSG_EQ(back.IsAllowedIn(QuicPacketType::ONE_RTT), true, "1-RTT");
+        NS_TEST_EXPECT_MSG_EQ(back.IsAllowedIn(QuicPacketType::ZERO_RTT), false, "0-RTT");
+        NS_TEST_EXPECT_MSG_EQ(back.IsAllowedIn(QuicPacketType::HANDSHAKE), false, "Handshake");
+        NS_TEST_EXPECT_MSG_EQ(pathBack.IsAllowedIn(QuicPacketType::ZERO_RTT), false, "ACK, 0-RTT");
+
+        NS_TEST_EXPECT_MSG_EQ(Read({0x7e, 0x75, 0x02}).IsValid(), false, "truncated");
+
+        // initial_max_path_id (0x3e): zero is a value, and more than 2^32 - 1 is an error
+        QuicTransportParameters tp =
+            QuicTransportParameters::CreateTransportParameters(1, 1, 1, 1, 1472, 3, 1);
+        NS_TEST_EXPECT_MSG_EQ(tp.HasInitialMaxPathId(), false, "not sent by default");
+        tp.SetInitialMaxPathId(0);
+        Buffer buffer;
+        buffer.AddAtStart(tp.GetSerializedSize());
+        tp.Serialize(buffer.Begin());
+        std::vector<uint8_t> raw(buffer.GetSize());
+        buffer.CopyData(raw.data(), raw.size());
+        const std::vector<uint8_t> zero{0x3e, 0x01, 0x00};
+        NS_TEST_EXPECT_MSG_EQ(std::search(raw.begin(), raw.end(), zero.begin(), zero.end()) !=
+                                  raw.end(),
+                              true,
+                              "0x3e with the value 0");
+        QuicTransportParameters read;
+        read.Deserialize(buffer.Begin());
+        NS_TEST_EXPECT_MSG_EQ(read.IsValid(), true, "valid");
+        NS_TEST_EXPECT_MSG_EQ(read.HasInitialMaxPathId(), true, "present");
+        NS_TEST_EXPECT_MSG_EQ(read.GetInitialMaxPathId(), 0, "zero");
+        NS_TEST_EXPECT_MSG_EQ((read == tp), true, "equal");
+
+        tp.SetInitialMaxPathId(1ULL << 32);
+        Buffer big;
+        big.AddAtStart(tp.GetSerializedSize());
+        tp.Serialize(big.Begin());
+        QuicTransportParameters tooBig;
+        tooBig.Deserialize(big.Begin());
+        NS_TEST_EXPECT_MSG_EQ(tooBig.IsValid(), false, "above 2^32 - 1");
+    }
+};
+
+/**
  * Two nodes that exchange datagrams.
  */
 class DatagramRig
 {
   public:
-    uint32_t clientMax{1200};  //!< MaxDatagramFrameSize of the client
-    uint32_t serverMax{1200};  //!< MaxDatagramFrameSize of the server
-    double loss{0.0};          //!< loss rate of the link in each direction
-    uint32_t count{0};         //!< datagrams the client writes
-    uint32_t size{100};        //!< bytes of each
+    uint32_t clientMax{1200}; //!< MaxDatagramFrameSize of the client
+    uint32_t serverMax{1200}; //!< MaxDatagramFrameSize of the server
+    double loss{0.0};         //!< loss rate of the link in each direction
+    uint32_t count{0};        //!< datagrams the client writes
+    uint32_t size{100};       //!< bytes of each
 
-    std::vector<int> results;          //!< what SendDatagram returned
-    std::vector<uint32_t> received;    //!< identities of the datagrams the server got
-    uint64_t framesOnWire{0};          //!< DATAGRAM frames the client sent
-    uint32_t maxSize{0};               //!< GetMaxDatagramSize () of the client once open
-    uint64_t dropped{0};               //!< DatagramDropped trace calls of the client
-    bool connected{false};             //!< the connection came up
+    std::vector<int> results;       //!< what SendDatagram returned
+    std::vector<uint32_t> received; //!< identities of the datagrams the server got
+    uint64_t framesOnWire{0};       //!< DATAGRAM frames the client sent
+    uint32_t maxSize{0};            //!< GetMaxDatagramSize () of the client once open
+    uint64_t dropped{0};            //!< DatagramDropped trace calls of the client
+    bool connected{false};          //!< the connection came up
 
     /** Run the scenario. */
     void Run()
@@ -256,8 +399,8 @@ class DatagramRig
                 return;
             }
             framesOnWire += sub.IsDatagram() ? 1 : 0;
-            rest->RemoveAtStart(std::min<uint64_t>(sub.GetPayloadLength(rest->GetSize()),
-                                                   rest->GetSize()));
+            rest->RemoveAtStart(
+                std::min<uint64_t>(sub.GetPayloadLength(rest->GetSize()), rest->GetSize()));
         }
     }
 };
@@ -1057,6 +1200,7 @@ class QuicExtensionsTestSuite : public TestSuite
         : TestSuite("quic-extensions", Type::UNIT)
     {
         AddTestCase(new ExtensionWireTest, TestCase::Duration::QUICK);
+        AddTestCase(new MultipathWireTest, TestCase::Duration::QUICK);
         AddTestCase(new DatagramTest, TestCase::Duration::QUICK);
         AddTestCase(new GreaseTest, TestCase::Duration::QUICK);
         AddTestCase(new ResetStreamAtTest, TestCase::Duration::QUICK);

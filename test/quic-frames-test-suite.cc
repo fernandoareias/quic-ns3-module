@@ -356,8 +356,11 @@ class FramesInvalidTest : public TestCase
         ExpectInvalid("type 0x20", {0x20, 0, 0}, QuicSubheader::FRAME_ENCODING_ERROR);
         ExpectInvalid("type 0x2f", {0x2f}, QuicSubheader::FRAME_ENCODING_ERROR);
         ExpectInvalid("type 0x40ff", {0x40, 0xff}, QuicSubheader::FRAME_ENCODING_ERROR);
-        ExpectInvalid("type 0x3e75, a Multipath frame without negotiation",
-                      {0x7e, 0x75, 1, 0},
+        ExpectInvalid("type 0x3e75 (PATH_ABANDON), cut short",
+                      {0x7e, 0x75, 1},
+                      QuicSubheader::FRAME_ENCODING_ERROR);
+        ExpectInvalid("type 0x3e7d, one above the last of RFC 10069",
+                      {0x7e, 0x7d, 1},
                       QuicSubheader::FRAME_ENCODING_ERROR);
         // a frame type has to use its shortest encoding
         ExpectInvalid("PING as two bytes", {0x40, 0x01}, QuicSubheader::PROTOCOL_VIOLATION);
